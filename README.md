@@ -37,7 +37,7 @@
 | ⚡ **Tasks** | Live telemetry (Sent / Success / Failed / Live QPS / Avg Latency / Active Threads / Total Sent Traffic), per-target live breakdown, read-only PC test plan with target authorization progress, latest summary report (Avg / P50 / P90 / P99 latency & error breakdown), and collaborative session broadcast stop |
 | 🖥️ **Server Agents** | Searchable server list (name, ID, hostname, OS, online/job state), Select All / Select Filtered / Online-Only selection, All-Servers Aggregate telemetry (combined progress, total sent traffic, total QPS, success rate, weighted avg latency, combined server bandwidth), batch & per-node Start / Pause / Resume / Stop, and one-tap jump to node monitor |
 | 📈 **Live Monitor** | Switch between your PC and any connected server agent (with inline search and full picker sheet), selectable `1 min` / `5 min` / `15 min` time windows, pause/resume chart toggle, live CPU & Memory trend chart and Network Upload/Download throughput chart |
-| ⚙️ **Settings & Desktop Utilities** | Manage multiple paired PCs, configurable polling interval (`1s` / `1.5s` / `3s` / `5s`), System / Light / Dark themes, **Android 12+ Material You Dynamic Color**, Auto / 中文 / English language switcher, bring desktop window to front, view desktop audit logs, and remote PC shutdown (10s countdown with cancel, gated by desktop permission) |
+| ⚙️ **Settings & Desktop Utilities** | Manage multiple paired PCs, configurable polling interval (`1s` / `1.5s` / `3s` / `5s`), System / Light / Dark themes, **Android 12+ Material You Dynamic Color**, Auto / 中文 / English language switcher, bring desktop window to front, view desktop audit logs, remote PC shutdown (10s countdown with cancel, gated by desktop permission), and **GitHub Releases in-app updater** (GitHub flavor) |
 
 ### Security & Compliance
 
@@ -59,22 +59,30 @@
    - Make sure your phone and PC are on the **same LAN** or the same **Tailscale / ZeroTier / WireGuard** network.
    - Open **FlowBench** on Android and scan the QR code displayed on your PC (or import a screenshot / enter the IP, port, and pairing code manually).
 
+4. **In-App Updates**: On the GitHub Releases build, go to **Settings → App Updates** (or enable **Auto-check on startup**) to detect new GitHub Releases, verify SHA-256 checksums, download the APK with live progress, and launch the Android installer directly (with a browser download fallback).
+
 ### Permissions
 
 | Permission | Purpose |
 |------------|---------|
-| `INTERNET` | Communicate directly with paired FlowBench Desktop PCs over LAN / Tailscale |
+| `INTERNET` | Communicate directly with paired FlowBench Desktop PCs over LAN / Tailscale (and query GitHub Releases for updates in the `github` flavor) |
 | `ACCESS_NETWORK_STATE` | Check local network connectivity before probing candidate PC addresses |
 | `CAMERA` *(optional)* | Scan the pairing QR code on your PC (not required if using gallery import or manual entry) |
+| `REQUEST_INSTALL_PACKAGES` *(`github` flavor only)* | Launch Android's package installer after downloading a verified update APK from GitHub Releases (omitted from the `fdroid` flavor) |
 
-### Build from Source (Developers)
+### Build from Source & Distribution Flavors (Developers)
 
 Requirements: **JDK 17** and **Android SDK** (`compileSdk 35`, `minSdk 26`).
 
+Two distribution flavors share the same application ID (`com.flowbench.companion`) and disable Google's `DependencyInfoBlock` (`dependenciesInfo.includeInApk = false`) for F-Droid & reproducible builds:
+
+- **`github`** *(default)*: Includes GitHub Releases update checking, SHA-256-verified in-app APK downloader, and `REQUEST_INSTALL_PACKAGES`.
+- **`fdroid`**: Omits the self-updater and `REQUEST_INSTALL_PACKAGES` permission so updates are managed cleanly by F-Droid.
+
 ```powershell
-# Run unit tests and build debug APK
-.\gradlew.bat testDebugUnitTest assembleDebug
-# Output: app\build\outputs\apk\debug\app-debug.apk
+# Run unit tests and build debug APK (github flavor)
+.\gradlew.bat testGithubDebugUnitTest assembleGithubDebug
+# Output: app\build\outputs\apk\github\debug\app-github-debug.apk
 ```
 
 To build a **signed release APK**, create a gitignored `keystore.properties` in the project root (or set environment variables `FLOWBENCH_KEYSTORE_PATH`, `FLOWBENCH_KEYSTORE_PASSWORD`, `FLOWBENCH_KEY_ALIAS`, `FLOWBENCH_KEY_PASSWORD`):
@@ -89,9 +97,16 @@ keyPassword=your-key-password
 Then run:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleRelease
-# Output: app\build\outputs\apk\release\app-release.apk
+# GitHub Releases build (with in-app updater)
+.\gradlew.bat testGithubDebugUnitTest assembleGithubRelease
+# Output: app\build\outputs\apk\github\release\app-github-release.apk
+
+# F-Droid build (without self-updater / REQUEST_INSTALL_PACKAGES)
+.\gradlew.bat testFdroidDebugUnitTest assembleFdroidRelease
+# Output: app\build\outputs\apk\fdroid\release\app-fdroid-release.apk
 ```
+
+F-Droid store metadata lives under `fastlane/metadata/android/`, and a ready-to-submit `fdroiddata` recipe draft is provided in [`fdroid/com.flowbench.companion.yml`](fdroid/com.flowbench.companion.yml).
 
 ### Tech Stack
 
@@ -120,7 +135,7 @@ Then run:
 | ⚡ **任务** | 实时遥测数据（已发送 / 成功 / 失败 / 实时 QPS / 平均延迟 / 活跃线程 / 总发送流量）、分目标实时统计、只读测试计划与目标授权进度条、最近一次汇总报告（Avg / P50 / P90 / P99 延迟与失败原因分布）、协同测试主控一键广播停止 |
 | 🖥️ **服务器** | 支持按名称 / ID / 主机名 / 系统 / 在线与任务状态搜索；支持全选 / 全选匹配 / 仅选在线；全部服务器汇总卡片（综合进度、总发送流量、合计实时 QPS、总请求/成功/失败、成功率、加权平均延迟、活跃线程、全部节点实时带宽）；批量与单节点启动/暂停/继续/停止；一键跳转至该节点实时监控 |
 | 📈 **实时监控** | 自由切换本机电脑或任意已连接服务器节点（支持搜索与完整列表弹窗），支持 `1 分钟` / `5 分钟` / `15 分钟` 时间窗口、曲线暂停/继续刷新，展示 CPU / 内存趋势曲线与网络上下行吞吐速率曲线 |
-| ⚙️ **设置与电脑工具** | 管理已配对电脑、自定义数据刷新频率（`1 秒` / `1.5 秒` / `3 秒` / `5 秒`）、跟随系统/浅色/深色主题、**Android 12+ Material You 动态取色**、跟随系统/简体中文/English 语言切换、远程唤起电脑窗口、查看电脑端审计日志、远程关闭电脑（10 秒倒计时且可取消，受电脑端权限开关保护） |
+| ⚙️ **设置与电脑工具** | 管理已配对电脑、自定义数据刷新频率（`1 秒` / `1.5 秒` / `3 秒` / `5 秒`）、跟随系统/浅色/深色主题、**Android 12+ Material You 动态取色**、跟随系统/简体中文/English 语言切换、远程唤起电脑窗口、查看电脑端审计日志、远程关闭电脑（10 秒倒计时且可取消，受电脑端权限开关保护），以及 **GitHub Releases 应用内检查更新与下载安装**（GitHub 分发版） |
 
 ### 安全与合规设计
 
@@ -142,22 +157,30 @@ Then run:
    - 确保手机与电脑处于**同一局域网**，或已加入同一 **Tailscale / ZeroTier / WireGuard** 虚拟局域网。
    - 打开手机上的 **FlowBench**，按设置向导扫描电脑屏幕上的二维码（也支持从相册导入二维码截图，或手动输入 IP、端口与配对码）。
 
+4. **软件内检查更新**：GitHub Releases 版本支持在 **设置 → 软件更新** 中手动检查或启动时静默检测 GitHub Releases 新版本，带实时进度条下载并进行 SHA-256 完整性校验后直接拉起安卓安装器（也支持一键用浏览器下载）。
+
 ### 权限说明
 
 | 权限 | 用途 |
 |------|------|
-| `INTERNET` | 通过局域网 / Tailscale 与已配对的 FlowBench 电脑直接通信 |
+| `INTERNET` | 通过局域网 / Tailscale 与已配对的 FlowBench 电脑直接通信（`github` 版本同时用于查询 GitHub Releases 更新） |
 | `ACCESS_NETWORK_STATE` | 检测当前网络状态以进行多地址探测与自动重连 |
 | `CAMERA` *（可选）* | 扫描电脑端展示的配对二维码（使用相册导入或手动输入时无需授予） |
+| `REQUEST_INSTALL_PACKAGES` *（仅 `github` 版本）* | 从 GitHub Releases 下载并校验新版 APK 后拉起系统安装器（`fdroid` 版本不包含此权限） |
 
-### 从源码构建（开发者）
+### 从源码构建与分发渠道（开发者）
 
 环境要求：**JDK 17** 与 **Android SDK**（`compileSdk 35`，`minSdk 26`）。
 
+项目提供两个分发渠道（共享包名 `com.flowbench.companion`，并已关闭 `dependenciesInfo` 以满足 F-Droid 及可复现构建要求）：
+
+- **`github`** *（默认）*：包含 GitHub Releases 检查更新、SHA-256 校验下载安装器与 `REQUEST_INSTALL_PACKAGES` 权限。
+- **`fdroid`**：移除应用内自更新逻辑与 `REQUEST_INSTALL_PACKAGES` 权限，完全交由 F-Droid 客户端管理更新。
+
 ```powershell
-# 运行单元测试并构建 Debug APK
-.\gradlew.bat testDebugUnitTest assembleDebug
-# 产物位于: app\build\outputs\apk\debug\app-debug.apk
+# 运行单元测试并构建 Debug APK（github 渠道）
+.\gradlew.bat testGithubDebugUnitTest assembleGithubDebug
+# 产物位于: app\build\outputs\apk\github\debug\app-github-debug.apk
 ```
 
 如需构建**已签名的 Release APK**，在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，切勿提交到仓库），或设置环境变量 `FLOWBENCH_KEYSTORE_PATH`、`FLOWBENCH_KEYSTORE_PASSWORD`、`FLOWBENCH_KEY_ALIAS`、`FLOWBENCH_KEY_PASSWORD`：
@@ -172,9 +195,16 @@ keyPassword=your-key-password
 然后执行：
 
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleRelease
-# 产物位于: app\build\outputs\apk\release\app-release.apk
+# GitHub Releases 正式版（含应用内更新）
+.\gradlew.bat testGithubDebugUnitTest assembleGithubRelease
+# 产物位于: app\build\outputs\apk\github\release\app-github-release.apk
+
+# F-Droid 正式版（无应用内自更新与安装未知应用权限）
+.\gradlew.bat testFdroidDebugUnitTest assembleFdroidRelease
+# 产物位于: app\build\outputs\apk\fdroid\release\app-fdroid-release.apk
 ```
+
+F-Droid / IzzyOnDroid 商店元数据位于 `fastlane/metadata/android/`，提交 F-Droid 官方仓库的构建配方草稿见 [`fdroid/com.flowbench.companion.yml`](fdroid/com.flowbench.companion.yml)。
 
 ### 技术栈
 

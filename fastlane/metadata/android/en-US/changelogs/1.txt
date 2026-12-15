@@ -1,0 +1,4 @@
+Initial release of FlowBench Android Companion:
+- Material 3 / Material You UI with English & Chinese support
+- Offline QR pairing (CameraX + ZXing) and LAN/Tailscale direct connection
+- Real-time PC & server agent monitoring, task controls, and desktop utilities

@@ -1,0 +1,3 @@
+- Added GitHub Releases in-app update checking and APK downloader with SHA-256 verification and rate-limit fallback (GitHub distribution flavor)
+- Added dedicated F-Droid flavor without REQUEST_INSTALL_PACKAGES and disabled DependencyInfoBlock for F-Droid / reproducible builds
+- Added bilingual Fastlane metadata for F-Droid and IzzyOnDroid

@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flowbench.companion.ui.components.ComputerSwitcherSheet
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
 import com.flowbench.companion.ui.components.HighRateConfirmDialog
+import com.flowbench.companion.ui.components.UpdateDialog
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.i18n.rememberAppStrings
 import com.flowbench.companion.ui.screens.MonitorScreen
@@ -152,7 +153,23 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
             onCloseDesktopLogs = viewModel::closeDesktopLogs,
             onShutdownPc = { viewModel.shutdownDesktopPc(10) },
             onCancelShutdownPc = viewModel::cancelDesktopShutdown,
+            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+            onOpenUpdateDialog = viewModel::openUpdateDialog,
+            onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+            onOpenReleasesInBrowser = viewModel::openReleaseInBrowser,
         )
+        if (state.update.showDialog) {
+            UpdateDialog(
+                update = state.update,
+                onStartDownload = viewModel::startUpdateDownload,
+                onCancelDownload = viewModel::cancelUpdateDownload,
+                onInstallNow = viewModel::installDownloadedUpdate,
+                onOpenPermissionSettings = viewModel::openUnknownSourcesSettings,
+                onOpenInBrowser = viewModel::openReleaseInBrowser,
+                onIgnoreVersion = viewModel::ignoreCurrentUpdate,
+                onDismiss = viewModel::dismissUpdateDialog,
+            )
+        }
         return
     }
 
@@ -225,7 +242,18 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 },
                 actions = {
                     IconButton(onClick = { viewModel.setShowSettings(true) }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = s.l("设置", "Settings"))
+                        Box {
+                            Icon(Icons.Rounded.Settings, contentDescription = s.l("设置", "Settings"))
+                            if (state.update.enabled && state.update.hasUpdate) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -354,6 +382,20 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
             onSelect = viewModel::switchComputer,
             onAddNew = viewModel::openAddComputerWizard,
             onDismiss = { showSwitcherSheet = false },
+        )
+    }
+
+    // GitHub Releases update dialog
+    if (state.update.showDialog) {
+        UpdateDialog(
+            update = state.update,
+            onStartDownload = viewModel::startUpdateDownload,
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onInstallNow = viewModel::installDownloadedUpdate,
+            onOpenPermissionSettings = viewModel::openUnknownSourcesSettings,
+            onOpenInBrowser = viewModel::openReleaseInBrowser,
+            onIgnoreVersion = viewModel::ignoreCurrentUpdate,
+            onDismiss = viewModel::dismissUpdateDialog,
         )
     }
 }

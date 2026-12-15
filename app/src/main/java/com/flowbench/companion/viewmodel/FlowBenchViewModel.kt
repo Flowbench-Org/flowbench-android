@@ -5,18 +5,30 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flowbench.companion.BuildConfig
+import com.flowbench.companion.data.ApkInstaller
 import com.flowbench.companion.data.AppLanguage
+import com.flowbench.companion.data.AppUpdater
 import com.flowbench.companion.data.CandidateHost
 import com.flowbench.companion.data.CompanionApi
 import com.flowbench.companion.data.CompanionApiException
 import com.flowbench.companion.data.CompanionStorage
+import com.flowbench.companion.data.GITHUB_RELEASES_URL
 import com.flowbench.companion.data.MonitorResponse
 import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.data.PairingQrPayload
+import com.flowbench.companion.data.ReleaseInfo
 import com.flowbench.companion.data.StatusResponse
 import com.flowbench.companion.data.ThemeMode
+import com.flowbench.companion.data.UpdateVerificationException
+import com.flowbench.companion.data.cleanupOldUpdates
+import com.flowbench.companion.data.isNewerVersion
+import com.flowbench.companion.data.isVerifiedApkFile
 import com.flowbench.companion.data.parsePairingQr
+import com.flowbench.companion.data.sanitizeTagForFilename
+import com.flowbench.companion.data.updatesCacheDir
 import com.flowbench.companion.ui.i18n.AppStrings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -60,6 +73,38 @@ data class WizardPairState(
     val latencyMs: Long? = null,
 )
 
+enum class UpdateStatus {
+    IDLE,
+    CHECKING,
+    UP_TO_DATE,
+    AVAILABLE,
+    DOWNLOADING,
+    READY_TO_INSTALL,
+    NEED_INSTALL_PERMISSION,
+    ERROR,
+}
+
+data class UpdateUiState(
+    val enabled: Boolean = BuildConfig.ENABLE_IN_APP_UPDATER,
+    val autoCheckEnabled: Boolean = true,
+    val status: UpdateStatus = UpdateStatus.IDLE,
+    val release: ReleaseInfo? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedFilePath: String? = null,
+    val error: String? = null,
+    val showDialog: Boolean = false,
+) {
+    val hasUpdate: Boolean
+        get() = release != null && status in setOf(
+            UpdateStatus.AVAILABLE,
+            UpdateStatus.DOWNLOADING,
+            UpdateStatus.READY_TO_INSTALL,
+            UpdateStatus.NEED_INSTALL_PERMISSION,
+            UpdateStatus.ERROR,
+        )
+}
+
 data class AppUiState(
     val computers: List<PairedComputer> = emptyList(),
     val activeComputerId: String? = null,
@@ -87,6 +132,7 @@ data class AppUiState(
     val dynamicColor: Boolean = true,
     val language: AppLanguage = AppLanguage.AUTO,
     val pollIntervalMs: Long = 1500L,
+    val update: UpdateUiState = UpdateUiState(),
 ) {
     val activeComputer: PairedComputer?
         get() = computers.firstOrNull { it.id == activeComputerId } ?: computers.firstOrNull()
@@ -95,6 +141,7 @@ data class AppUiState(
 class FlowBenchViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = CompanionStorage(application)
     private val api = CompanionApi()
+    private val updater = AppUpdater(userAgent = "FlowBench-Android/${BuildConfig.VERSION_NAME}")
     private val deviceId = storage.getOrCreateDeviceId()
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -104,12 +151,25 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var pollJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var consecutiveFailures = 0
     private var appInForeground = true
 
     init {
         if (!_uiState.value.showWizard && _uiState.value.activeComputer != null) {
             startPolling()
+        }
+        if (BuildConfig.ENABLE_IN_APP_UPDATER) {
+            viewModelScope.launch(Dispatchers.IO) {
+                cleanupOldUpdates(updatesCacheDir(getApplication()), BuildConfig.VERSION_NAME)
+            }
+            if (_uiState.value.update.autoCheckEnabled) {
+                viewModelScope.launch {
+                    delay(2500L)
+                    checkForUpdates(manual = false)
+                }
+            }
         }
     }
 
@@ -126,6 +186,10 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             dynamicColor = storage.isDynamicColorEnabled(),
             language = storage.getLanguage(),
             pollIntervalMs = storage.getPollIntervalMs(),
+            update = UpdateUiState(
+                enabled = BuildConfig.ENABLE_IN_APP_UPDATER,
+                autoCheckEnabled = storage.isAutoCheckUpdatesEnabled(),
+            ),
         )
     }
 
@@ -134,6 +198,15 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         if (foreground) {
             if (!_uiState.value.showWizard && _uiState.value.activeComputer != null) {
                 startPolling()
+            }
+            // Automatically continue installation after user grants "Allow from this source"
+            val upd = _uiState.value.update
+            if (BuildConfig.ENABLE_IN_APP_UPDATER &&
+                upd.status == UpdateStatus.NEED_INSTALL_PERMISSION &&
+                !upd.downloadedFilePath.isNullOrBlank() &&
+                ApkInstaller.canInstallPackages(getApplication())
+            ) {
+                installDownloadedUpdate()
             }
         } else {
             pollJob?.cancel()
@@ -845,6 +918,277 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun closeDesktopLogs() {
         _uiState.update { it.copy(showLogsDialog = false) }
+    }
+
+    // ---- GitHub Releases App Updates (github flavor) ----
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        storage.setAutoCheckUpdatesEnabled(enabled)
+        _uiState.update { it.copy(update = it.update.copy(autoCheckEnabled = enabled)) }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
+        val cur = _uiState.value.update.status
+        if (cur == UpdateStatus.CHECKING || cur == UpdateStatus.DOWNLOADING) return
+
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            status = UpdateStatus.CHECKING,
+                            error = null,
+                        )
+                    )
+                }
+            }
+            try {
+                val info = updater.checkLatestRelease()
+                if (isNewerVersion(info.version, BuildConfig.VERSION_NAME)) {
+                    val cached = File(
+                        updatesCacheDir(getApplication()),
+                        "FlowBench-Android-${sanitizeTagForFilename(info.tagName)}.apk",
+                    )
+                    val asset = info.asset
+                    val alreadyDownloaded = asset != null &&
+                        isVerifiedApkFile(cached, asset.sizeBytes, asset.sha256)
+                    val ignored = !manual && storage.getIgnoredUpdateTag() == info.tagName
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                status = if (alreadyDownloaded) UpdateStatus.READY_TO_INSTALL else UpdateStatus.AVAILABLE,
+                                release = info,
+                                downloadedFilePath = if (alreadyDownloaded) cached.absolutePath else null,
+                                downloadedBytes = if (alreadyDownloaded) cached.length() else 0L,
+                                totalBytes = asset?.sizeBytes ?: 0L,
+                                error = null,
+                                showDialog = !ignored,
+                            )
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                status = UpdateStatus.UP_TO_DATE,
+                                release = null,
+                                downloadedFilePath = null,
+                                error = null,
+                                showDialog = false,
+                            )
+                        )
+                    }
+                    if (manual) {
+                        emitMessage(
+                            t(
+                                "当前已是最新版本 (v${BuildConfig.VERSION_NAME})",
+                                "You are on the latest version (v${BuildConfig.VERSION_NAME})",
+                            )
+                        )
+                    }
+                }
+            } catch (exc: CancellationException) {
+                throw exc
+            } catch (exc: Exception) {
+                if (manual) {
+                    val errMsg = t(
+                        "检查更新失败：${exc.message ?: "请检查网络连接或稍后重试"}",
+                        "Update check failed: ${exc.message ?: "check your network and try again"}",
+                    )
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                status = UpdateStatus.ERROR,
+                                error = errMsg,
+                            )
+                        )
+                    }
+                    emitMessage(errMsg)
+                } else {
+                    _uiState.update {
+                        it.copy(update = it.update.copy(status = UpdateStatus.IDLE))
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
+        if (_uiState.value.update.release != null) {
+            _uiState.update { it.copy(update = it.update.copy(showDialog = true)) }
+        } else {
+            checkForUpdates(manual = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_uiState.value.update.status == UpdateStatus.DOWNLOADING) return
+        _uiState.update { it.copy(update = it.update.copy(showDialog = false)) }
+    }
+
+    fun ignoreCurrentUpdate() {
+        val tag = _uiState.value.update.release?.tagName ?: return
+        storage.setIgnoredUpdateTag(tag)
+        _uiState.update { it.copy(update = it.update.copy(showDialog = false)) }
+        emitMessage(t("已忽略版本 $tag 的自动提示", "Skipped automatic prompts for $tag"))
+    }
+
+    fun startUpdateDownload() {
+        if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
+        val release = _uiState.value.update.release ?: return
+        if (release.asset == null) {
+            openReleaseInBrowser()
+            return
+        }
+        if (_uiState.value.update.status == UpdateStatus.DOWNLOADING) return
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        status = UpdateStatus.DOWNLOADING,
+                        downloadedBytes = 0L,
+                        totalBytes = release.asset.sizeBytes,
+                        error = null,
+                        showDialog = true,
+                    )
+                )
+            }
+            try {
+                val apkFile = updater.downloadApk(
+                    release = release,
+                    updatesDir = updatesCacheDir(getApplication()),
+                ) { progress ->
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                downloadedBytes = progress.downloadedBytes,
+                                totalBytes = progress.totalBytes,
+                            )
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            status = UpdateStatus.READY_TO_INSTALL,
+                            downloadedFilePath = apkFile.absolutePath,
+                            error = null,
+                        )
+                    )
+                }
+                installDownloadedUpdate()
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            status = UpdateStatus.AVAILABLE,
+                            downloadedBytes = 0L,
+                            error = null,
+                        )
+                    )
+                }
+                emitMessage(t("已取消下载更新", "Update download cancelled"))
+            } catch (exc: UpdateVerificationException) {
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            status = UpdateStatus.ERROR,
+                            error = t(
+                                "安装包完整性校验失败（${exc.message}），请重试或改用浏览器下载。",
+                                "APK integrity check failed (${exc.message}). Retry or download in browser.",
+                            ),
+                        )
+                    )
+                }
+            } catch (exc: Exception) {
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            status = UpdateStatus.ERROR,
+                            error = t(
+                                "下载失败：${exc.message ?: "网络异常"}，可点击重试或改用浏览器下载。",
+                                "Download failed: ${exc.message ?: "network error"}. Retry or download in browser.",
+                            ),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    fun installDownloadedUpdate() {
+        if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
+        val path = _uiState.value.update.downloadedFilePath
+        val file = path?.let(::File)
+        if (file == null || !file.isFile) {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        status = UpdateStatus.AVAILABLE,
+                        downloadedFilePath = null,
+                    )
+                )
+            }
+            startUpdateDownload()
+            return
+        }
+        val app = getApplication<Application>()
+        if (!ApkInstaller.canInstallPackages(app)) {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        status = UpdateStatus.NEED_INSTALL_PERMISSION,
+                        showDialog = true,
+                    )
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(update = it.update.copy(status = UpdateStatus.READY_TO_INSTALL)) }
+        val launched = ApkInstaller.launchApkInstaller(app, file)
+        if (!launched) {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        status = UpdateStatus.ERROR,
+                        error = t(
+                            "无法拉起系统安装器，请改用浏览器下载安装。",
+                            "Could not open Android package installer. Try downloading in your browser.",
+                        ),
+                    )
+                )
+            }
+        }
+    }
+
+    fun openUnknownSourcesSettings() {
+        val opened = ApkInstaller.openUnknownSourcesSettings(getApplication())
+        if (!opened) {
+            emitMessage(
+                t(
+                    "无法打开系统安装权限设置，请在系统设置中手动允许 FlowBench 安装未知应用。",
+                    "Could not open install permission settings. Allow FlowBench to install unknown apps in Settings.",
+                )
+            )
+        }
+    }
+
+    fun openReleaseInBrowser() {
+        val url = _uiState.value.update.release?.htmlUrl ?: GITHUB_RELEASES_URL
+        val opened = ApkInstaller.openInBrowser(getApplication(), url)
+        if (!opened) {
+            emitMessage(t("无法打开浏览器：$url", "Could not open browser: $url"))
+        }
     }
 
     private fun runAction(block: suspend (PairedComputer) -> Unit) {

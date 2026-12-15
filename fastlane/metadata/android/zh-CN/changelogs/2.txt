@@ -1,0 +1,3 @@
+- 新增基于 GitHub Releases 的应用内检查更新与 APK 下载安装功能（支持下载进度、SHA-256 完整性校验、API 限流自动回退，仅 GitHub 分发版启用）
+- 新增 F-Droid 专属分发渠道（移除 REQUEST_INSTALL_PACKAGES 权限）并关闭 DependencyInfoBlock，满足 F-Droid 与可复现构建要求
+- 新增中英双语 Fastlane 元数据目录及 F-Droid 构建配方

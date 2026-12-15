@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,10 +74,12 @@ import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.data.ThemeMode
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
 import com.flowbench.companion.ui.components.SectionCard
+import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.AppUiState
+import com.flowbench.companion.viewmodel.UpdateStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +99,10 @@ fun SettingsScreen(
     onCloseDesktopLogs: () -> Unit,
     onShutdownPc: () -> Unit,
     onCancelShutdownPc: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onSetAutoCheckUpdates: (Boolean) -> Unit,
+    onOpenReleasesInBrowser: () -> Unit,
 ) {
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
@@ -369,6 +377,150 @@ fun SettingsScreen(
                 }
             }
 
+            // App Updates (GitHub Releases; hidden on F-Droid flavor)
+            if (state.update.enabled) {
+                item {
+                    val upd = state.update
+                    val isChecking = upd.status == UpdateStatus.CHECKING
+                    val isDownloading = upd.status == UpdateStatus.DOWNLOADING
+                    SectionCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = s.l("软件更新", "App Updates"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                when {
+                                    upd.hasUpdate && upd.release != null -> {
+                                        StatusPill(
+                                            text = s.l("新版本 ${upd.release.tagName}", "New ${upd.release.tagName}"),
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            dotColor = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+
+                                    upd.status == UpdateStatus.UP_TO_DATE -> {
+                                        StatusPill(
+                                            text = s.l("已是最新", "Up to date"),
+                                            containerColor = sem.successContainer,
+                                            contentColor = sem.onSuccessContainer,
+                                            dotColor = sem.success,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = when {
+                                    upd.hasUpdate && upd.release != null -> s.l(
+                                        "当前版本 v${BuildConfig.VERSION_NAME}，GitHub Releases 已有新版 ${upd.release.tagName}。",
+                                        "Current v${BuildConfig.VERSION_NAME}; ${upd.release.tagName} is available on GitHub Releases.",
+                                    )
+
+                                    upd.status == UpdateStatus.ERROR && !upd.error.isNullOrBlank() -> upd.error
+                                    else -> s.l(
+                                        "通过 GitHub Releases 检查并下载 FlowBench 安卓端更新（当前 v${BuildConfig.VERSION_NAME}）。",
+                                        "Check and download FlowBench Android updates from GitHub Releases (current v${BuildConfig.VERSION_NAME}).",
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (upd.status == UpdateStatus.ERROR) sem.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (upd.hasUpdate) {
+                                    Button(
+                                        onClick = onOpenUpdateDialog,
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isDownloading) Icons.Rounded.Download else Icons.Rounded.SystemUpdate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isDownloading) s.l("查看下载进度", "Progress") else s.l("立即更新", "Update Now"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = onCheckForUpdates,
+                                        enabled = !isChecking,
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    ) {
+                                        if (isChecking) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isChecking) s.l("检查中…", "Checking…") else s.l("检查更新", "Check Updates"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenReleasesInBrowser,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Releases",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.l("启动时自动检查更新", "Auto-check on startup"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = s.l("静默查询 GitHub Releases 最新正式版", "Silently query latest GitHub Release"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = upd.autoCheckEnabled,
+                                    onCheckedChange = onSetAutoCheckUpdates,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // About & Architecture note
             item {
                 SectionCard {
@@ -402,7 +554,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.DISTRIBUTION_CHANNEL})",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -419,6 +571,16 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (!state.update.enabled) {
+                            Text(
+                                text = s.l(
+                                    "当前为 F-Droid 分发版，应用更新由 F-Droid 客户端管理。",
+                                    "F-Droid edition: updates are managed by the F-Droid client.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

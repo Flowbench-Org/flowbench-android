@@ -81,6 +81,21 @@ class CompanionStorage(context: Context) {
         prefs.edit().putLong(KEY_POLL_INTERVAL_MS, ms.coerceIn(1000L, 10000L)).apply()
     }
 
+    fun isAutoCheckUpdatesEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, enabled).apply()
+    }
+
+    fun getIgnoredUpdateTag(): String? = prefs.getString(KEY_IGNORED_UPDATE_TAG, null)
+
+    fun setIgnoredUpdateTag(tag: String?) {
+        prefs.edit().apply {
+            if (tag.isNullOrBlank()) remove(KEY_IGNORED_UPDATE_TAG)
+            else putString(KEY_IGNORED_UPDATE_TAG, tag)
+        }.apply()
+    }
+
     companion object {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_COMPUTERS = "paired_computers"
@@ -89,5 +104,7 @@ class CompanionStorage(context: Context) {
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_POLL_INTERVAL_MS = "poll_interval_ms"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
     }
 }

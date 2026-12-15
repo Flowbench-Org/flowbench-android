@@ -1,0 +1,4 @@
+FlowBench 安卓伴侣应用首个正式版本：
+- Material 3 / Material You 界面与中英双语支持
+- 离线二维码扫描配对（CameraX + ZXing）与局域网 / Tailscale 直连
+- 实时监控电脑及服务器节点，支持任务远程控制与电脑远程工具

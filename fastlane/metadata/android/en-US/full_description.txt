@@ -1,0 +1,17 @@
+FlowBench Android is the official Material 3 / Material You companion app for FlowBench Desktop (Windows).
+
+Connect directly to your PC over your local network (LAN) or virtual LAN (Tailscale, ZeroTier, WireGuard) to monitor system resources, track authorized load tests, and manage connected server agents from your phone.
+
+Key Features:
+- Guided 3-step Setup Wizard with built-in CameraX + ZXing offline QR scanner (no Google Play Services required), gallery QR import, and manual IP/port/code pairing
+- Automatic failover across saved LAN and Tailscale candidate IP addresses, plus multi-PC switching
+- Overview dashboard showing PC CPU, memory, upload/download speed, TCP connections, process count, active PC task controls, and combined server agent status
+- Live Tasks screen with real-time QPS, sent/success/fail counts, latency, total sent traffic, per-target stats, read-only test plan authorization status, summary reports (Avg/P50/P90/P99), and collaborative broadcast stop
+- Server Agents management with search, multi-select, aggregate telemetry across all servers, and batch Start/Pause/Resume/Stop controls
+- Live Monitor with 1/5/15-minute trend charts for CPU, memory, and network throughput on your PC or any connected server agent
+- Desktop utilities including bring-window-to-front, desktop audit log viewer, and permission-gated remote PC shutdown (10s cancellable countdown)
+- Material 3 UI with Android 12+ Material You Dynamic Color, Light/Dark/System themes, and English/Chinese support
+
+Security & Compliance:
+- Pure monitor and remote controller: contains no local load-testing engine and no third-party tunneling or relay server.
+- Enforces FlowBench Desktop's legal compliance model (target authorization stays on PC, >500 QPS double confirmation, desktop view-only toggle, per-device revocable Bearer tokens).
