@@ -1,9 +1,9 @@
-# F-Droid metadata recipe draft for https://gitlab.com/fdroid/fdroiddata
-# Copy to metadata/com.flowbench.companion.yml when opening a Merge Request.
+# F-Droid metadata recipe for https://gitlab.com/fdroid/fdroiddata
+# Copy the YAML block below to metadata/com.flowbench.companion.yml (with LF line endings).
 
 Categories:
-  - System
   - Connectivity
+  - System
 License: MIT
 AuthorName: Flowbench Org
 WebSite: https://github.com/Flowbench-Org/FlowBench
@@ -24,7 +24,7 @@ Builds:
     gradle:
       - fdroid
 
-AutoUpdateMode: Version v%v
+AutoUpdateMode: Version
 UpdateCheckMode: Tags
 CurrentVersion: 1.0.1
 CurrentVersionCode: 2
