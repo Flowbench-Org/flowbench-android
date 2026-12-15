@@ -1,0 +1,545 @@
+package com.flowbench.companion.ui.screens
+
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.flowbench.companion.BuildConfig
+import com.flowbench.companion.R
+import com.flowbench.companion.data.AppLanguage
+import com.flowbench.companion.data.PairedComputer
+import com.flowbench.companion.data.ThemeMode
+import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
+import com.flowbench.companion.ui.components.SectionCard
+import com.flowbench.companion.ui.i18n.LocalAppStrings
+import com.flowbench.companion.ui.theme.LocalIsDarkTheme
+import com.flowbench.companion.ui.theme.LocalSemanticColors
+import com.flowbench.companion.viewmodel.AppUiState
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    state: AppUiState,
+    snackbarHostState: SnackbarHostState,
+    onBack: () -> Unit,
+    onSwitchComputer: (String) -> Unit,
+    onRemoveComputer: (String) -> Unit,
+    onAddComputer: () -> Unit,
+    onSetPollInterval: (Long) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetDynamicColor: (Boolean) -> Unit,
+    onSetLanguage: (AppLanguage) -> Unit,
+    onShowDesktopWindow: () -> Unit,
+    onOpenDesktopLogs: () -> Unit,
+    onCloseDesktopLogs: () -> Unit,
+    onShutdownPc: () -> Unit,
+    onCancelShutdownPc: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val sem = LocalSemanticColors.current
+    val isDark = LocalIsDarkTheme.current
+    var pendingRemove by remember { mutableStateOf<PairedComputer?>(null) }
+    var showShutdownConfirm by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(s.l("设置与电脑连接", "Settings & Devices")) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.l("返回", "Back"))
+                    }
+                },
+            )
+        },
+        snackbarHost = { FlowBenchSnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Paired PCs card
+            item {
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = s.l("已配对的电脑", "Paired Computers"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        state.computers.forEachIndexed { idx, pc ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            val isActive = pc.id == state.activeComputerId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSwitchComputer(pc.id) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isActive) Icons.Rounded.CheckCircle else Icons.Rounded.Computer,
+                                    contentDescription = null,
+                                    tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pc.pcName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = "${pc.activeHost}:${pc.port} · ${s.hostKindLabel(pc.activeHostKind)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { pendingRemove = pc }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = s.l("移除", "Remove"),
+                                        tint = sem.danger,
+                                    )
+                                }
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onAddComputer,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(s.l("连接新电脑 / 重新运行向导", "Pair New PC / Run Setup Wizard"))
+                        }
+                    }
+                }
+            }
+
+            // Desktop Remote Utilities
+            item {
+                val allowControl = state.status?.pc?.allowControl ?: true
+                val allowPower = state.status?.pc?.allowPower ?: true
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = s.l("电脑端远程工具", "Desktop Utilities"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onShowDesktopWindow,
+                                enabled = allowControl && !state.actionBusy,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = s.l("唤起电脑窗口", "Show Window"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenDesktopLogs,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = s.l("查看审计日志", "Audit Logs"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { showShutdownConfirm = true },
+                                enabled = allowControl && allowPower && !state.actionBusy,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = sem.danger),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = s.l("关闭电脑", "Shut Down PC"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (state.shutdownScheduled) {
+                                FilledTonalButton(
+                                    onClick = onCancelShutdownPc,
+                                    enabled = allowControl && allowPower && !state.actionBusy,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = s.l("取消关机", "Cancel"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!allowControl || !allowPower) {
+                            Text(
+                                text = if (!allowControl) {
+                                    s.l("电脑端当前处于只读模式，远程窗口与关机控制已禁用。",
+                                        "PC is in view-only mode; remote window and shutdown controls are disabled.")
+                                } else {
+                                    s.l("电脑端未开启“允许手机远程关闭电脑”，请在电脑 FlowBench「手机互联」中开启。",
+                                        "Remote PC shutdown is turned off on the PC. Enable it in FlowBench Desktop → Mobile Companion.")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Polling frequency
+            item {
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = s.l("数据刷新频率", "Refresh Interval"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        val options = listOf(
+                            1000L to s.l("1 秒", "1s"),
+                            1500L to s.l("1.5 秒", "1.5s"),
+                            3000L to s.l("3 秒", "3s"),
+                            5000L to s.l("5 秒", "5s"),
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            options.forEachIndexed { idx, (ms, label) ->
+                                SegmentedButton(
+                                    selected = state.pollIntervalMs == ms,
+                                    onClick = { onSetPollInterval(ms) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Appearance & Language (Material You)
+            item {
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = s.l("外观与语言", "Appearance & Language"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        val themes = listOf(
+                            ThemeMode.SYSTEM to s.l("跟随系统", "System"),
+                            ThemeMode.LIGHT to s.l("浅色", "Light"),
+                            ThemeMode.DARK to s.l("深色", "Dark"),
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            themes.forEachIndexed { idx, (mode, label) ->
+                                SegmentedButton(
+                                    selected = state.themeMode == mode,
+                                    onClick = { onSetThemeMode(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = themes.size),
+                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(s.l("Material You 动态取色", "Material You Dynamic Color"), style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        s.l("跟随系统壁纸配色（Android 12+）", "Match your system wallpaper palette (Android 12+)"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = state.dynamicColor, onCheckedChange = onSetDynamicColor)
+                            }
+                        }
+
+                        val langs = listOf(
+                            AppLanguage.AUTO to s.l("跟随系统", "Auto"),
+                            AppLanguage.ZH to "简体中文",
+                            AppLanguage.EN to "English",
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            langs.forEachIndexed { idx, (lang, label) ->
+                                SegmentedButton(
+                                    selected = state.language == lang,
+                                    onClick = { onSetLanguage(lang) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = langs.size),
+                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // About & Architecture note
+            item {
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Image(
+                                    painter = painterResource(
+                                        id = if (isDark) R.drawable.flowbench_logo_dark else R.drawable.flowbench_logo
+                                    ),
+                                    contentDescription = "FlowBench",
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(8.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = s.l("关于 FlowBench 安卓端", "About FlowBench Companion"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Text(
+                            text = s.l(
+                                "仅用于同一局域网或 Tailscale 等虚拟局域网内监控与控制 FlowBench 桌面端及服务器节点。" +
+                                    "本客户端不包含内网穿透服务，也不内置本地压测引擎。",
+                                "Remote monitor & controller for FlowBench Desktop and server agents over LAN or Tailscale. " +
+                                    "Includes no tunneling service and no local load-testing engine.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm unpair dialog
+    pendingRemove?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text(s.l("移除已配对电脑", "Remove Paired PC")) },
+            text = {
+                Text(
+                    s.l(
+                        "确定移除「${target.pcName}」？后续需要重新扫码才能再次连接。",
+                        "Remove “${target.pcName}”? You will need to scan the QR code again to reconnect.",
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemove = null
+                        onRemoveComputer(target.id)
+                    }
+                ) {
+                    Text(s.l("移除", "Remove"), color = sem.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) {
+                    Text(s.l("取消", "Cancel"))
+                }
+            },
+        )
+    }
+
+    // Confirm remote PC shutdown dialog
+    if (showShutdownConfirm) {
+        val pcName = state.status?.pc?.hostname?.ifBlank { state.activeComputer?.pcName.orEmpty() }
+            ?: state.activeComputer?.pcName.orEmpty().ifBlank { "PC" }
+        AlertDialog(
+            onDismissRequest = { showShutdownConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = sem.danger,
+                )
+            },
+            title = { Text(s.l("确认远程关闭电脑", "Shut Down PC?")) },
+            text = {
+                Text(
+                    s.l(
+                        "确定要关闭电脑「$pcName」吗？\n电脑将在 10 秒后开始关机，请确保已保存所有重要文件（关机前可点击“取消关机”中止）。",
+                        "Are you sure you want to shut down “$pcName”?\nThe PC will power off in 10 seconds. Make sure unsaved work is saved (you can tap Cancel before it starts).",
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showShutdownConfirm = false
+                        onShutdownPc()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = sem.danger,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(s.l("确认关机", "Shut Down"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showShutdownConfirm = false }) {
+                    Text(s.l("取消", "Cancel"))
+                }
+            },
+        )
+    }
+
+    // Desktop Audit Log viewer dialog
+    if (state.showLogsDialog) {
+        AlertDialog(
+            onDismissRequest = onCloseDesktopLogs,
+            title = { Text(s.l("电脑端审计日志", "PC Audit Logs")) },
+            text = {
+                if (state.logsLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (state.logsLines.isEmpty()) {
+                    Text(s.l("暂无日志记录", "No audit log entries found."))
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        state.logsLines.asReversed().forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onCloseDesktopLogs) {
+                    Text(s.l("关闭", "Close"))
+                }
+            },
+        )
+    }
+}

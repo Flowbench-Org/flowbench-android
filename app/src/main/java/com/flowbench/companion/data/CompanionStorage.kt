@@ -1,0 +1,93 @@
+package com.flowbench.companion.data
+
+import android.content.Context
+import kotlinx.serialization.encodeToString
+import java.util.UUID
+
+enum class ThemeMode(val key: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
+enum class AppLanguage(val key: String) {
+    AUTO("auto"),
+    ZH("zh"),
+    EN("en");
+
+    companion object {
+        fun fromKey(key: String?): AppLanguage = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+class CompanionStorage(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "flowbench_companion_prefs",
+        Context.MODE_PRIVATE,
+    )
+
+    fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = "android-" + UUID.randomUUID().toString().replace("-", "").take(12)
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
+    fun loadComputers(): List<PairedComputer> {
+        val raw = prefs.getString(KEY_COMPUTERS, null) ?: return emptyList()
+        return try {
+            CompanionJson.decodeFromString<List<PairedComputer>>(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveComputers(list: List<PairedComputer>) {
+        prefs.edit().putString(KEY_COMPUTERS, CompanionJson.encodeToString(list)).apply()
+    }
+
+    fun getActiveComputerId(): String? = prefs.getString(KEY_ACTIVE_PC, null)
+
+    fun setActiveComputerId(id: String?) {
+        prefs.edit().putString(KEY_ACTIVE_PC, id).apply()
+    }
+
+    fun getThemeMode(): ThemeMode = ThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, null))
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.key).apply()
+    }
+
+    fun isDynamicColorEnabled(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun getLanguage(): AppLanguage = AppLanguage.fromKey(prefs.getString(KEY_LANGUAGE, null))
+
+    fun setLanguage(lang: AppLanguage) {
+        prefs.edit().putString(KEY_LANGUAGE, lang.key).apply()
+    }
+
+    fun getPollIntervalMs(): Long = prefs.getLong(KEY_POLL_INTERVAL_MS, 1500L).coerceIn(1000L, 10000L)
+
+    fun setPollIntervalMs(ms: Long) {
+        prefs.edit().putLong(KEY_POLL_INTERVAL_MS, ms.coerceIn(1000L, 10000L)).apply()
+    }
+
+    companion object {
+        private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_COMPUTERS = "paired_computers"
+        private const val KEY_ACTIVE_PC = "active_pc_id"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_POLL_INTERVAL_MS = "poll_interval_ms"
+    }
+}
