@@ -28,6 +28,16 @@
 
 > ⚠️ **Notice & Disclaimer**: FlowBench Android is strictly a **monitor and remote-control companion** — it includes **no local load-testing engine** and **no tunneling / NAT-traversal service**. All tests run on your desktop PC or its connected server agents under FlowBench Desktop's legal-compliance framework (authorized targets only).
 
+### Screenshots
+
+<p align="center">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/1_overview.png" width="19%" alt="Overview">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/2_tasks.png" width="19%" alt="Tasks">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/3_servers.png" width="19%" alt="Servers">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/4_monitor.png" width="19%" alt="Monitor">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/5_settings.png" width="19%" alt="Settings">
+</p>
+
 ### Features
 
 | Module | Description |
@@ -125,6 +135,16 @@ F-Droid store metadata lives under `fastlane/metadata/android/`, and a ready-to-
 **FlowBench Android** 是 [**FlowBench 桌面端**](https://github.com/Flowbench-Org/FlowBench) 的官方 Material 3 / Material You 安卓伴侣应用。通过同一局域网（LAN）或虚拟组网工具（如 **Tailscale**、**ZeroTier**、**WireGuard**）直连你的 Windows 电脑，让你在手机上实时监控电脑及服务器节点状态，并远程启动、暂停、继续或停止已授权的压测任务。
 
 > ⚠️ **说明与免责声明**：FlowBench 安卓端仅用于**监控与远程控制**，**不内置本地压测引擎**，也**不提供内网穿透 / 中继服务**。所有测试任务均在电脑端或其连接的服务器节点上执行，并严格遵循 FlowBench 桌面端的合法授权合规框架。
+
+### 应用截图
+
+<p align="center">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/1_overview.png" width="19%" alt="概览">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/2_tasks.png" width="19%" alt="任务">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/3_servers.png" width="19%" alt="服务器">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/4_monitor.png" width="19%" alt="监控">
+  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/5_settings.png" width="19%" alt="设置">
+</p>
 
 ### 功能特性
 
