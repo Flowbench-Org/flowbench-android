@@ -14,3 +14,5 @@
 *.keystore
 *.p12
 /release/
+hs_err_pid*.log
+replay_pid*.log
