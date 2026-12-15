@@ -24,7 +24,7 @@ Builds:
     gradle:
       - fdroid
 
-AutoUpdateMode: Version
+AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags
 CurrentVersion: 1.0.1
 CurrentVersionCode: 2
