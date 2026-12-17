@@ -1,10 +1,18 @@
 package com.flowbench.companion
 
 import android.os.Bundle
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,15 +49,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flowbench.companion.ui.components.ComputerSwitcherSheet
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
@@ -65,9 +79,11 @@ import com.flowbench.companion.ui.screens.TasksScreen
 import com.flowbench.companion.ui.theme.FlowBenchTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.ui.wizard.SetupWizardScreen
+import com.flowbench.companion.viewmodel.AppUiState
 import com.flowbench.companion.viewmodel.ConnectionState
 import com.flowbench.companion.viewmodel.FlowBenchViewModel
 import com.flowbench.companion.viewmodel.MainTab
+import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
     private val viewModel: FlowBenchViewModel by viewModels()
@@ -121,272 +137,250 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
         }
     }
 
-    // First-run or "Pair new PC" Setup Wizard
-    if (state.showWizard) {
-        SetupWizardScreen(
-            canCancel = state.wizardCanCancel,
-            pairState = state.wizardState,
-            onPairQr = viewModel::pairFromQrText,
-            onPairManual = viewModel::pairManual,
-            onResetPairState = viewModel::resetWizardState,
-            onFinish = viewModel::finishWizardAndEnter,
-            onCancel = viewModel::cancelWizard,
-        )
-        return
+    val showMain = !state.showWizard || state.computers.isNotEmpty()
+    val isMainVisible = !state.showWizard && !state.showSettings
+    var frozenMainState by remember { mutableStateOf(state) }
+    if (isMainVisible) {
+        frozenMainState = state
     }
 
-    // Settings screen
-    if (state.showSettings) {
-        SettingsScreen(
-            state = state,
-            snackbarHostState = snackbarHostState,
-            onBack = { viewModel.setShowSettings(false) },
-            onSwitchComputer = viewModel::switchComputer,
-            onRemoveComputer = viewModel::removeComputer,
-            onAddComputer = viewModel::openAddComputerWizard,
-            onSetPollInterval = viewModel::setPollIntervalMs,
-            onSetThemeMode = viewModel::setThemeMode,
-            onSetDynamicColor = viewModel::setDynamicColor,
-            onSetLanguage = viewModel::setLanguage,
-            onShowDesktopWindow = viewModel::showDesktopWindow,
-            onOpenDesktopLogs = viewModel::openDesktopLogs,
-            onCloseDesktopLogs = viewModel::closeDesktopLogs,
-            onShutdownPc = { viewModel.shutdownDesktopPc(10) },
-            onCancelShutdownPc = viewModel::cancelDesktopShutdown,
-            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-            onOpenUpdateDialog = viewModel::openUpdateDialog,
-            onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
-            onOpenReleasesInBrowser = viewModel::openReleaseInBrowser,
-        )
-        if (state.update.showDialog) {
-            UpdateDialog(
-                update = state.update,
-                onStartDownload = viewModel::startUpdateDownload,
-                onCancelDownload = viewModel::cancelUpdateDownload,
-                onInstallNow = viewModel::installDownloadedUpdate,
-                onOpenPermissionSettings = viewModel::openUnknownSourcesSettings,
-                onOpenInBrowser = viewModel::openReleaseInBrowser,
-                onIgnoreVersion = viewModel::ignoreCurrentUpdate,
-                onDismiss = viewModel::dismissUpdateDialog,
-            )
-        }
-        return
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (showMain) {
+            val mainState = if (isMainVisible) state else frozenMainState
+            val activePc = mainState.activeComputer
+            val statusDotColor = when (mainState.connectionState) {
+                ConnectionState.ONLINE -> sem.success
+                ConnectionState.CONNECTING -> sem.warning
+                ConnectionState.OFFLINE, ConnectionState.REVOKED -> sem.danger
+            }
+            var tabBackProgress by remember { mutableFloatStateOf(0f) }
+            var tabBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    val activePc = state.activeComputer
-    val statusDotColor = when (state.connectionState) {
-        ConnectionState.ONLINE -> sem.success
-        ConnectionState.CONNECTING -> sem.warning
-        ConnectionState.OFFLINE, ConnectionState.REVOKED -> sem.danger
-    }
+            PredictiveBackHandler(enabled = state.canNavigateBackInMain && isMainVisible) { progress ->
+                try {
+                    progress.collect { backEvent ->
+                        tabBackProgress = backEvent.progress
+                        tabBackEdge = backEvent.swipeEdge
+                    }
+                    tabBackProgress = 0f
+                    viewModel.navigateBack()
+                } catch (_: CancellationException) {
+                    tabBackProgress = 0f
+                }
+            }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Surface(
-                        onClick = { showSwitcherSheet = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(statusDotColor)
-                            )
-                            Column {
-                                Text(
-                                    text = activePc?.pcName ?: "FlowBench",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val sub = buildString {
-                                    if (activePc != null) {
-                                        append(activePc.activeHost)
-                                        append(" · ")
-                                        append(s.hostKindLabel(activePc.activeHostKind))
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        title = {
+                            Surface(
+                                onClick = { showSwitcherSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(statusDotColor)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = activePc?.pcName ?: "FlowBench",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val sub = buildString {
+                                            if (activePc != null) {
+                                                append(activePc.activeHost)
+                                                append(" · ")
+                                                append(s.hostKindLabel(activePc.activeHostKind))
+                                            }
+                                            if (mainState.connectionState == ConnectionState.ONLINE && mainState.latencyMs != null) {
+                                                append(" · ${mainState.latencyMs}ms")
+                                            }
+                                        }
+                                        if (sub.isNotBlank()) {
+                                            Text(
+                                                text = sub,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
-                                    if (state.connectionState == ConnectionState.ONLINE && state.latencyMs != null) {
-                                        append(" · ${state.latencyMs}ms")
-                                    }
-                                }
-                                if (sub.isNotBlank()) {
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Icon(
+                                        Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                            Icon(
-                                Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.setShowSettings(true) }) {
-                        Box {
-                            Icon(Icons.Rounded.Settings, contentDescription = s.l("设置", "Settings"))
-                            if (state.update.enabled && state.update.hasUpdate) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.error)
-                                )
+                        },
+                        actions = {
+                            IconButton(onClick = { viewModel.setShowSettings(true) }) {
+                                Box {
+                                    Icon(Icons.Rounded.Settings, contentDescription = s.l("设置", "Settings"))
+                                    if (mainState.update.enabled && mainState.update.hasUpdate) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error)
+                                        )
+                                    }
+                                }
                             }
-                        }
+                        },
+                    )
+                },
+                bottomBar = {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = mainState.currentTab == MainTab.OVERVIEW,
+                            onClick = { viewModel.selectTab(MainTab.OVERVIEW) },
+                            icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
+                            label = { Text(s.l("概览", "Overview")) },
+                        )
+                        NavigationBarItem(
+                            selected = mainState.currentTab == MainTab.TASKS,
+                            onClick = { viewModel.selectTab(MainTab.TASKS) },
+                            icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                            label = { Text(s.l("任务", "Tasks")) },
+                        )
+                        NavigationBarItem(
+                            selected = mainState.currentTab == MainTab.SERVERS,
+                            onClick = { viewModel.selectTab(MainTab.SERVERS) },
+                            icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
+                            label = { Text(s.l("服务器", "Servers")) },
+                        )
+                        NavigationBarItem(
+                            selected = mainState.currentTab == MainTab.MONITOR,
+                            onClick = { viewModel.selectTab(MainTab.MONITOR) },
+                            icon = { Icon(Icons.Rounded.MonitorHeart, contentDescription = null) },
+                            label = { Text(s.l("监控", "Monitor")) },
+                        )
                     }
                 },
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = state.currentTab == MainTab.OVERVIEW,
-                    onClick = { viewModel.selectTab(MainTab.OVERVIEW) },
-                    icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
-                    label = { Text(s.l("概览", "Overview")) },
-                )
-                NavigationBarItem(
-                    selected = state.currentTab == MainTab.TASKS,
-                    onClick = { viewModel.selectTab(MainTab.TASKS) },
-                    icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                    label = { Text(s.l("任务", "Tasks")) },
-                )
-                NavigationBarItem(
-                    selected = state.currentTab == MainTab.SERVERS,
-                    onClick = { viewModel.selectTab(MainTab.SERVERS) },
-                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-                    label = { Text(s.l("服务器", "Servers")) },
-                )
-                NavigationBarItem(
-                    selected = state.currentTab == MainTab.MONITOR,
-                    onClick = { viewModel.selectTab(MainTab.MONITOR) },
-                    icon = { Icon(Icons.Rounded.MonitorHeart, contentDescription = null) },
-                    label = { Text(s.l("监控", "Monitor")) },
+                snackbarHost = { FlowBenchSnackbarHost(snackbarHostState) },
+                containerColor = MaterialTheme.colorScheme.background,
+            ) { innerPadding ->
+                KeepAliveMainTabs(
+                    state = mainState,
+                    viewModel = viewModel,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .graphicsLayer {
+                            if (tabBackProgress > 0f) {
+                                val scale = 1f - (tabBackProgress * 0.04f)
+                                scaleX = scale
+                                scaleY = scale
+                                val direction = if (tabBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                translationX = direction * tabBackProgress * 28.dp.toPx()
+                                alpha = 1f - (tabBackProgress * 0.12f)
+                            }
+                        },
                 )
             }
-        },
-        snackbarHost = { FlowBenchSnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
-        Box(
+        }
+
+        AnimatedVisibility(
+            visible = state.showSettings && !state.showWizard,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .zIndex(1f),
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            ) { it },
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+            ) { it },
         ) {
-            when (state.currentTab) {
-                MainTab.OVERVIEW -> {
-                    val runningAgentIds = state.status?.agents?.items
-                        ?.filter { it.job.state.lowercase() in setOf("running", "starting") }
-                        ?.map { it.agentId }
-                        .orEmpty()
-                    val pausedAgentIds = state.status?.agents?.items
-                        ?.filter { it.job.state.lowercase() == "paused" }
-                        ?.map { it.agentId }
-                        .orEmpty()
-                    val activeOrPausedAgentIds = state.status?.agents?.items
-                        ?.filter { it.job.state.lowercase() in setOf("running", "starting", "paused") }
-                        ?.map { it.agentId }
-                        .orEmpty()
-                    OverviewScreen(
-                        state = state,
-                        onRetryConnect = viewModel::refreshNow,
-                        onRepairQr = viewModel::openAddComputerWizard,
-                        onStartLocalStress = { viewModel.startLocalStress(false) },
-                        onPauseLocalStress = viewModel::pauseLocalStress,
-                        onResumeLocalStress = viewModel::resumeLocalStress,
-                        onStopLocalStress = viewModel::stopLocalStress,
-                        onOpenTasks = { viewModel.selectTab(MainTab.TASKS) },
-                        onOpenServers = { viewModel.selectTab(MainTab.SERVERS) },
-                        onOpenMonitor = { viewModel.selectTab(MainTab.MONITOR) },
-                        onPauseAllRunningServers = { viewModel.pauseServerAgents(runningAgentIds) },
-                        onResumeAllPausedServers = { viewModel.resumeServerAgents(pausedAgentIds) },
-                        onStopAllRunningServers = { viewModel.stopServerAgents(activeOrPausedAgentIds) },
-                    )
-                }
+            SettingsScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onBack = { viewModel.setShowSettings(false) },
+                onSwitchComputer = viewModel::switchComputer,
+                onRemoveComputer = viewModel::removeComputer,
+                onAddComputer = viewModel::openAddComputerWizard,
+                onSetPollInterval = viewModel::setPollIntervalMs,
+                onSetThemeMode = viewModel::setThemeMode,
+                onSetDynamicColor = viewModel::setDynamicColor,
+                onSetLanguage = viewModel::setLanguage,
+                onShowDesktopWindow = viewModel::showDesktopWindow,
+                onOpenDesktopLogs = viewModel::openDesktopLogs,
+                onCloseDesktopLogs = viewModel::closeDesktopLogs,
+                onShutdownPc = { viewModel.shutdownDesktopPc(10) },
+                onCancelShutdownPc = viewModel::cancelDesktopShutdown,
+                onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                onOpenUpdateDialog = viewModel::openUpdateDialog,
+                onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                onOpenReleasesInBrowser = viewModel::openReleaseInBrowser,
+            )
+        }
 
-                MainTab.TASKS -> {
-                    TasksScreen(
-                        state = state,
-                        onStartLocalStress = { viewModel.startLocalStress(false) },
-                        onPauseLocalStress = viewModel::pauseLocalStress,
-                        onResumeLocalStress = viewModel::resumeLocalStress,
-                        onStopLocalStress = viewModel::stopLocalStress,
-                        onStopCollabBroadcast = viewModel::stopCollabBroadcast,
-                    )
-                }
-
-                MainTab.SERVERS -> {
-                    ServersScreen(
-                        state = state,
-                        onRefreshAgents = viewModel::refreshServerAgents,
-                        onToggleSelect = viewModel::toggleAgentSelection,
-                        onSelectAllOnline = viewModel::selectAllOnlineAgents,
-                        onSelectAgentIds = viewModel::selectAgentIds,
-                        onUnselectAgentIds = viewModel::unselectAgentIds,
-                        onClearSelection = viewModel::clearAgentSelection,
-                        onStartAgents = { ids -> viewModel.startServerAgents(ids, false) },
-                        onPauseAgents = viewModel::pauseServerAgents,
-                        onResumeAgents = viewModel::resumeServerAgents,
-                        onStopAgents = viewModel::stopServerAgents,
-                        onOpenAgentMonitor = viewModel::openMonitorForAgent,
-                    )
-                }
-
-                MainTab.MONITOR -> {
-                    MonitorScreen(
-                        state = state,
-                        onSelectSource = viewModel::setMonitorSource,
-                        onSelectWindow = viewModel::setMonitorWindow,
-                        onTogglePaused = viewModel::toggleMonitorPaused,
-                    )
-                }
-            }
+        AnimatedVisibility(
+            visible = state.showWizard,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f),
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            ) { it },
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+            ) { it },
+        ) {
+            SetupWizardScreen(
+                canCancel = state.wizardCanCancel,
+                pairState = state.wizardState,
+                onPairQr = viewModel::pairFromQrText,
+                onPairManual = viewModel::pairManual,
+                onResetPairState = viewModel::resetWizardState,
+                onFinish = viewModel::finishWizardAndEnter,
+                onCancel = viewModel::cancelWizard,
+            )
         }
     }
 
     // High-rate confirmation dialog (>500 QPS)
-    state.pendingHighRate?.let { pending ->
-        HighRateConfirmDialog(
-            action = pending,
-            onDismiss = viewModel::dismissHighRateDialog,
-            onConfirm = viewModel::confirmHighRateDialog,
-        )
-    }
+    if (isMainVisible) {
+        state.pendingHighRate?.let { pending ->
+            HighRateConfirmDialog(
+                action = pending,
+                onDismiss = viewModel::dismissHighRateDialog,
+                onConfirm = viewModel::confirmHighRateDialog,
+            )
+        }
 
-    // Connected PC switcher bottom sheet
-    if (showSwitcherSheet) {
-        ComputerSwitcherSheet(
-            computers = state.computers,
-            activeId = state.activeComputerId,
-            onSelect = viewModel::switchComputer,
-            onAddNew = viewModel::openAddComputerWizard,
-            onDismiss = { showSwitcherSheet = false },
-        )
+        // Connected PC switcher bottom sheet
+        if (showSwitcherSheet) {
+            ComputerSwitcherSheet(
+                computers = state.computers,
+                activeId = state.activeComputerId,
+                onSelect = viewModel::switchComputer,
+                onAddNew = viewModel::openAddComputerWizard,
+                onDismiss = { showSwitcherSheet = false },
+            )
+        }
     }
 
     // GitHub Releases update dialog
-    if (state.update.showDialog) {
+    if (!state.showWizard && state.update.showDialog) {
         UpdateDialog(
             update = state.update,
             onStartDownload = viewModel::startUpdateDownload,
@@ -397,5 +391,189 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
             onIgnoreVersion = viewModel::ignoreCurrentUpdate,
             onDismiss = viewModel::dismissUpdateDialog,
         )
+    }
+}
+
+@Composable
+private fun KeepAliveMainTabs(
+    state: AppUiState,
+    viewModel: FlowBenchViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val activeTab = state.currentTab
+    var mountedTabs by remember { mutableStateOf(setOf(activeTab)) }
+    if (activeTab !in mountedTabs) {
+        mountedTabs = mountedTabs + activeTab
+    }
+
+    var settledTab by remember { mutableStateOf(activeTab) }
+    var exitingTab by remember { mutableStateOf<MainTab?>(null) }
+    var transitionDirection by remember { mutableIntStateOf(1) }
+    val transitionProgress = remember { Animatable(1f) }
+
+    val isStartingTransition = activeTab != settledTab
+    val effectiveExitingTab = if (isStartingTransition) settledTab else exitingTab
+    val effectiveDirection = if (isStartingTransition) {
+        val slideBack = state.lastNavigationWasBack || activeTab.ordinal < settledTab.ordinal
+        if (slideBack) -1 else 1
+    } else {
+        transitionDirection
+    }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab != settledTab) {
+            val previous = settledTab
+            val slideBack = state.lastNavigationWasBack || activeTab.ordinal < previous.ordinal
+            transitionProgress.snapTo(0f)
+            exitingTab = previous
+            transitionDirection = if (slideBack) -1 else 1
+            settledTab = activeTab
+            try {
+                transitionProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                )
+            } finally {
+                if (exitingTab == previous) {
+                    exitingTab = null
+                }
+            }
+        }
+    }
+
+    val tabBackground = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier.clipToBounds(),
+    ) {
+        MainTab.entries.forEach { tab ->
+            if (tab !in mountedTabs) return@forEach
+            val isActive = tab == activeTab
+            val isExiting = tab == effectiveExitingTab && !isActive
+            var frozenTabState by remember(tab) { mutableStateOf(state) }
+            if (isActive) {
+                frozenTabState = state
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (isActive) 1f else if (isExiting) 0.5f else 0f)
+                    .then(if (isActive) Modifier else Modifier.clearAndSetSemantics {})
+                    .graphicsLayer {
+                        val p = if (isStartingTransition) 0f else transitionProgress.value
+                        when {
+                            isActive -> {
+                                if (effectiveExitingTab != null) {
+                                    alpha = (p * 1.4f).coerceAtMost(1f)
+                                    translationX = effectiveDirection * (1f - p) * (size.width * 0.08f)
+                                } else {
+                                    alpha = 1f
+                                    translationX = 0f
+                                }
+                            }
+
+                            isExiting -> {
+                                alpha = 1f - (p * 0.35f)
+                                translationX = -effectiveDirection * p * (size.width * 0.05f)
+                            }
+
+                            else -> {
+                                alpha = 0f
+                                translationX = size.width * 2f
+                            }
+                        }
+                    }
+                    .background(tabBackground),
+            ) {
+                MainTabContent(
+                    tab = tab,
+                    state = frozenTabState,
+                    viewModel = viewModel,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainTabContent(
+    tab: MainTab,
+    state: AppUiState,
+    viewModel: FlowBenchViewModel,
+) {
+    when (tab) {
+        MainTab.OVERVIEW -> {
+            val agentItems = state.status?.agents?.items
+            val runningAgentIds = remember(agentItems) {
+                agentItems
+                    ?.filter { it.job.state.lowercase() in setOf("running", "starting") }
+                    ?.map { it.agentId }
+                    .orEmpty()
+            }
+            val pausedAgentIds = remember(agentItems) {
+                agentItems
+                    ?.filter { it.job.state.lowercase() == "paused" }
+                    ?.map { it.agentId }
+                    .orEmpty()
+            }
+            val activeOrPausedAgentIds = remember(agentItems) {
+                agentItems
+                    ?.filter { it.job.state.lowercase() in setOf("running", "starting", "paused") }
+                    ?.map { it.agentId }
+                    .orEmpty()
+            }
+            OverviewScreen(
+                state = state,
+                onRetryConnect = viewModel::refreshNow,
+                onRepairQr = viewModel::openAddComputerWizard,
+                onStartLocalStress = { viewModel.startLocalStress(false) },
+                onPauseLocalStress = viewModel::pauseLocalStress,
+                onResumeLocalStress = viewModel::resumeLocalStress,
+                onStopLocalStress = viewModel::stopLocalStress,
+                onOpenTasks = { viewModel.selectTab(MainTab.TASKS) },
+                onOpenServers = { viewModel.selectTab(MainTab.SERVERS) },
+                onOpenMonitor = { viewModel.selectTab(MainTab.MONITOR) },
+                onPauseAllRunningServers = { viewModel.pauseServerAgents(runningAgentIds) },
+                onResumeAllPausedServers = { viewModel.resumeServerAgents(pausedAgentIds) },
+                onStopAllRunningServers = { viewModel.stopServerAgents(activeOrPausedAgentIds) },
+            )
+        }
+
+        MainTab.TASKS -> {
+            TasksScreen(
+                state = state,
+                onStartLocalStress = { viewModel.startLocalStress(false) },
+                onPauseLocalStress = viewModel::pauseLocalStress,
+                onResumeLocalStress = viewModel::resumeLocalStress,
+                onStopLocalStress = viewModel::stopLocalStress,
+                onStopCollabBroadcast = viewModel::stopCollabBroadcast,
+            )
+        }
+
+        MainTab.SERVERS -> {
+            ServersScreen(
+                state = state,
+                onRefreshAgents = viewModel::refreshServerAgents,
+                onToggleSelect = viewModel::toggleAgentSelection,
+                onSelectAllOnline = viewModel::selectAllOnlineAgents,
+                onSelectAgentIds = viewModel::selectAgentIds,
+                onUnselectAgentIds = viewModel::unselectAgentIds,
+                onClearSelection = viewModel::clearAgentSelection,
+                onStartAgents = { ids -> viewModel.startServerAgents(ids, false) },
+                onPauseAgents = viewModel::pauseServerAgents,
+                onResumeAgents = viewModel::resumeServerAgents,
+                onStopAgents = viewModel::stopServerAgents,
+                onOpenAgentMonitor = viewModel::openMonitorForAgent,
+            )
+        }
+
+        MainTab.MONITOR -> {
+            MonitorScreen(
+                state = state,
+                onSelectSource = viewModel::setMonitorSource,
+                onSelectWindow = viewModel::setMonitorWindow,
+                onTogglePaused = viewModel::toggleMonitorPaused,
+            )
+        }
     }
 }

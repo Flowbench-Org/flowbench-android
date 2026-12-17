@@ -1,6 +1,8 @@
 package com.flowbench.companion.ui.screens
 
 import android.os.Build
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,12 +58,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +85,7 @@ import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.AppUiState
 import com.flowbench.companion.viewmodel.UpdateStatus
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,8 +115,35 @@ fun SettingsScreen(
     val isDark = LocalIsDarkTheme.current
     var pendingRemove by remember { mutableStateOf<PairedComputer?>(null) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+    PredictiveBackHandler { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+                backEdge = backEvent.swipeEdge
+            }
+            onBack()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
 
     Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (backProgress > 0f) {
+                    val scale = 1f - (backProgress * 0.06f)
+                    scaleX = scale
+                    scaleY = scale
+                    val direction = if (backEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                    translationX = direction * backProgress * 36.dp.toPx()
+                    shape = RoundedCornerShape((backProgress * 24f).dp)
+                    clip = true
+                }
+            },
         topBar = {
             TopAppBar(
                 title = { Text(s.l("设置与电脑连接", "Settings & Devices")) },

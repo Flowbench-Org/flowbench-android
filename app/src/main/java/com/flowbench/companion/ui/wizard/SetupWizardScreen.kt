@@ -1,5 +1,15 @@
 package com.flowbench.companion.ui.wizard
 
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,11 +49,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +71,7 @@ import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.WizardPairState
+import kotlinx.coroutines.CancellationException
 
 private enum class WizardStep {
     WELCOME,
@@ -81,124 +95,187 @@ fun SetupWizardScreen(
     var hostText by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("18765") }
     var codeText by remember { mutableStateOf("") }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    if (step == WizardStep.SCANNER) {
-        QrScannerScreen(
-            onQrScanned = { qr ->
-                step = WizardStep.CONNECTING
-                onPairQr(qr)
-            },
-            onManualEntry = {
+    PredictiveBackHandler(enabled = step != WizardStep.WELCOME || canCancel) { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+                backEdge = backEvent.swipeEdge
+            }
+            if (step != WizardStep.WELCOME) {
+                backProgress = 0f
                 onResetPairState()
-                step = WizardStep.MANUAL
-            },
-            onBack = {
                 step = WizardStep.WELCOME
-            },
-        )
-        return
+            } else if (canCancel) {
+                onCancel()
+            }
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
-        ) {
-            // Top bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (step != WizardStep.WELCOME) {
-                    IconButton(onClick = {
-                        onResetPairState()
-                        step = WizardStep.WELCOME
-                    }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.l("返回", "Back"))
-                    }
-                } else {
-                    Spacer(Modifier.size(48.dp))
+    AnimatedContent(
+        targetState = step,
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (backProgress > 0f) {
+                    val scale = 1f - (backProgress * 0.06f)
+                    scaleX = scale
+                    scaleY = scale
+                    val direction = if (backEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                    translationX = direction * backProgress * 36.dp.toPx()
+                    shape = RoundedCornerShape((backProgress * 24f).dp)
+                    clip = true
                 }
-
-                // Step indicator pill
-                val stepNum = when (step) {
-                    WizardStep.WELCOME -> 1
-                    WizardStep.SCANNER, WizardStep.MANUAL -> 2
-                    WizardStep.CONNECTING -> 3
-                }
-                StatusPill(
-                    text = s.l("设置向导 · 第 $stepNum / 3 步", "Setup Wizard · Step $stepNum of 3"),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-
-                if (canCancel) {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Rounded.Close, contentDescription = s.l("关闭", "Close"))
-                    }
-                } else {
-                    Spacer(Modifier.size(48.dp))
-                }
+            },
+        transitionSpec = {
+            val isBack = targetState.ordinal < initialState.ordinal
+            val enter = if (isBack) {
+                slideInHorizontally(
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                ) { -it / 6 } + fadeIn(animationSpec = tween(durationMillis = 220))
+            } else {
+                slideInHorizontally(
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                ) { it / 3 } + fadeIn(animationSpec = tween(durationMillis = 220))
             }
+            val exit = if (isBack) {
+                slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                ) { it / 3 } + fadeOut(animationSpec = tween(durationMillis = 180))
+            } else {
+                slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                ) { -it / 6 } + fadeOut(animationSpec = tween(durationMillis = 180))
+            }
+            ContentTransform(
+                targetContentEnter = enter,
+                initialContentExit = exit,
+                targetContentZIndex = targetState.ordinal.toFloat(),
+            )
+        },
+        label = "wizard_step_transition",
+    ) { currentStep ->
+        if (currentStep == WizardStep.SCANNER) {
+            QrScannerScreen(
+                onQrScanned = { qr ->
+                    step = WizardStep.CONNECTING
+                    onPairQr(qr)
+                },
+                onManualEntry = {
+                    onResetPairState()
+                    step = WizardStep.MANUAL
+                },
+                onBack = {
+                    step = WizardStep.WELCOME
+                },
+            )
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
+                ) {
+                    // Top bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (currentStep != WizardStep.WELCOME) {
+                            IconButton(onClick = {
+                                onResetPairState()
+                                step = WizardStep.WELCOME
+                            }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.l("返回", "Back"))
+                            }
+                        } else {
+                            Spacer(Modifier.size(48.dp))
+                        }
 
-            Spacer(Modifier.height(10.dp))
+                        // Step indicator pill
+                        val stepNum = when (currentStep) {
+                            WizardStep.WELCOME -> 1
+                            WizardStep.SCANNER, WizardStep.MANUAL -> 2
+                            WizardStep.CONNECTING -> 3
+                        }
+                        StatusPill(
+                            text = s.l("设置向导 · 第 $stepNum / 3 步", "Setup Wizard · Step $stepNum of 3"),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
 
-            when (step) {
-                WizardStep.WELCOME -> {
-                    WelcomeStepContent(
-                        onStartScan = {
-                            onResetPairState()
-                            step = WizardStep.SCANNER
-                        },
-                        onStartManual = {
-                            onResetPairState()
-                            step = WizardStep.MANUAL
-                        },
-                    )
+                        if (canCancel) {
+                            IconButton(onClick = onCancel) {
+                                Icon(Icons.Rounded.Close, contentDescription = s.l("关闭", "Close"))
+                            }
+                        } else {
+                            Spacer(Modifier.size(48.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    when (currentStep) {
+                        WizardStep.WELCOME -> {
+                            WelcomeStepContent(
+                                onStartScan = {
+                                    onResetPairState()
+                                    step = WizardStep.SCANNER
+                                },
+                                onStartManual = {
+                                    onResetPairState()
+                                    step = WizardStep.MANUAL
+                                },
+                            )
+                        }
+
+                        WizardStep.MANUAL -> {
+                            ManualStepContent(
+                                hostText = hostText,
+                                portText = portText,
+                                codeText = codeText,
+                                onHostChange = { hostText = it },
+                                onPortChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
+                                onCodeChange = { codeText = it.uppercase() },
+                                onConnect = {
+                                    step = WizardStep.CONNECTING
+                                    onPairManual(hostText, portText.toIntOrNull() ?: 18765, codeText)
+                                },
+                                onSwitchToScan = {
+                                    onResetPairState()
+                                    step = WizardStep.SCANNER
+                                },
+                            )
+                        }
+
+                        WizardStep.CONNECTING -> {
+                            ConnectingStepContent(
+                                state = pairState,
+                                onRetryScan = {
+                                    onResetPairState()
+                                    step = WizardStep.SCANNER
+                                },
+                                onSwitchManual = {
+                                    onResetPairState()
+                                    step = WizardStep.MANUAL
+                                },
+                                onFinish = onFinish,
+                            )
+                        }
+
+                        WizardStep.SCANNER -> Unit
+                    }
                 }
-
-                WizardStep.MANUAL -> {
-                    ManualStepContent(
-                        hostText = hostText,
-                        portText = portText,
-                        codeText = codeText,
-                        onHostChange = { hostText = it },
-                        onPortChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
-                        onCodeChange = { codeText = it.uppercase() },
-                        onConnect = {
-                            step = WizardStep.CONNECTING
-                            onPairManual(hostText, portText.toIntOrNull() ?: 18765, codeText)
-                        },
-                        onSwitchToScan = {
-                            onResetPairState()
-                            step = WizardStep.SCANNER
-                        },
-                    )
-                }
-
-                WizardStep.CONNECTING -> {
-                    ConnectingStepContent(
-                        state = pairState,
-                        onRetryScan = {
-                            onResetPairState()
-                            step = WizardStep.SCANNER
-                        },
-                        onSwitchManual = {
-                            onResetPairState()
-                            step = WizardStep.MANUAL
-                        },
-                        onFinish = onFinish,
-                    )
-                }
-
-                WizardStep.SCANNER -> Unit
             }
         }
     }

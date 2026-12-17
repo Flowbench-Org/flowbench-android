@@ -110,8 +110,11 @@ data class AppUiState(
     val activeComputerId: String? = null,
     val showWizard: Boolean = true,
     val wizardCanCancel: Boolean = false,
+    val wizardReturnToSettings: Boolean = false,
     val wizardState: WizardPairState = WizardPairState(),
     val currentTab: MainTab = MainTab.OVERVIEW,
+    val tabBackStack: List<MainTab> = emptyList(),
+    val lastNavigationWasBack: Boolean = false,
     val showSettings: Boolean = false,
     val connectionState: ConnectionState = ConnectionState.CONNECTING,
     val connectionError: String? = null,
@@ -136,6 +139,19 @@ data class AppUiState(
 ) {
     val activeComputer: PairedComputer?
         get() = computers.firstOrNull { it.id == activeComputerId } ?: computers.firstOrNull()
+
+    val canNavigateBackInMain: Boolean
+        get() = showSettings || tabBackStack.isNotEmpty() || currentTab != MainTab.OVERVIEW
+}
+
+internal fun pushTabBackStack(
+    currentTab: MainTab,
+    backStack: List<MainTab>,
+    targetTab: MainTab,
+): List<MainTab> {
+    if (targetTab == currentTab) return backStack
+    if (targetTab == MainTab.OVERVIEW) return emptyList()
+    return (backStack - targetTab) + currentTab
 }
 
 class FlowBenchViewModel(application: Application) : AndroidViewModel(application) {
@@ -151,6 +167,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var pollJob: Job? = null
+    private var monitorRefreshJob: Job? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var consecutiveFailures = 0
@@ -217,9 +234,16 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     // ---- Navigation & Preferences ----
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(currentTab = tab, showSettings = false) }
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                tabBackStack = pushTabBackStack(it.currentTab, it.tabBackStack, tab),
+                lastNavigationWasBack = false,
+                showSettings = false,
+            )
+        }
         if (tab == MainTab.MONITOR) {
-            refreshMonitorNow()
+            refreshMonitorNow(delayMs = 220L)
         }
     }
 
@@ -227,16 +251,46 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 currentTab = MainTab.MONITOR,
+                tabBackStack = pushTabBackStack(it.currentTab, it.tabBackStack, MainTab.MONITOR),
+                lastNavigationWasBack = false,
                 showSettings = false,
                 monitorSource = agentId,
                 monitorPaused = false,
             )
         }
-        refreshMonitorNow()
+        refreshMonitorNow(delayMs = 220L)
+    }
+
+    fun navigateBack(): Boolean {
+        val current = _uiState.value
+        if (current.showSettings) {
+            _uiState.update { it.copy(showSettings = false, lastNavigationWasBack = true) }
+            return true
+        }
+        if (current.tabBackStack.isNotEmpty()) {
+            val previousTab = current.tabBackStack.last()
+            val remaining = current.tabBackStack.dropLast(1)
+            _uiState.update {
+                it.copy(
+                    currentTab = previousTab,
+                    tabBackStack = remaining,
+                    lastNavigationWasBack = true,
+                )
+            }
+            if (previousTab == MainTab.MONITOR) {
+                refreshMonitorNow(delayMs = 220L)
+            }
+            return true
+        }
+        if (current.currentTab != MainTab.OVERVIEW) {
+            _uiState.update { it.copy(currentTab = MainTab.OVERVIEW, lastNavigationWasBack = true) }
+            return true
+        }
+        return false
     }
 
     fun setShowSettings(show: Boolean) {
-        _uiState.update { it.copy(showSettings = show) }
+        _uiState.update { it.copy(showSettings = show, lastNavigationWasBack = !show) }
     }
 
     fun openAddComputerWizard() {
@@ -244,7 +298,9 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 showWizard = true,
                 wizardCanCancel = it.computers.isNotEmpty(),
+                wizardReturnToSettings = it.showSettings,
                 wizardState = WizardPairState(),
+                lastNavigationWasBack = false,
                 showSettings = false,
             )
         }
@@ -252,7 +308,15 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cancelWizard() {
         if (_uiState.value.computers.isNotEmpty()) {
-            _uiState.update { it.copy(showWizard = false, wizardState = WizardPairState()) }
+            _uiState.update {
+                it.copy(
+                    showWizard = false,
+                    showSettings = it.wizardReturnToSettings,
+                    wizardReturnToSettings = false,
+                    wizardState = WizardPairState(),
+                    lastNavigationWasBack = true,
+                )
+            }
             startPolling()
         }
     }
@@ -512,7 +576,10 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 showWizard = false,
                 wizardCanCancel = true,
+                wizardReturnToSettings = false,
                 wizardState = WizardPairState(),
+                showSettings = false,
+                tabBackStack = emptyList(),
                 connectionState = ConnectionState.CONNECTING,
                 connectionError = null,
                 status = null,
@@ -698,9 +765,11 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         if (!next) refreshMonitorNow()
     }
 
-    private fun refreshMonitorNow() {
+    private fun refreshMonitorNow(delayMs: Long = 0L) {
         val pc = _uiState.value.activeComputer ?: return
-        viewModelScope.launch {
+        monitorRefreshJob?.cancel()
+        monitorRefreshJob = viewModelScope.launch {
+            if (delayMs > 0L) delay(delayMs)
             fetchMonitorInternal(pc)
         }
     }

@@ -1,0 +1,3 @@
+- Added system back gesture and back button navigation across tabs, Settings, and Setup Wizard instead of immediately exiting the app
+- Added Android predictive back gesture feedback and smooth directional slide transitions across screens and tabs
+- Optimized main tabs with keep-alive mounting and GPU-layer transitions for smoother switching without jitter or redraw flicker
