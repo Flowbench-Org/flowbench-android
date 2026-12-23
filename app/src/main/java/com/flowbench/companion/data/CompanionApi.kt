@@ -187,8 +187,37 @@ class CompanionApi(
         CompanionJson.decodeFromString<SimpleActionResponse>(raw)
     }
 
+    suspend fun hostCollab(
+        pc: PairedComputer,
+        mode: String = "relay",
+        maxNodes: Int = 8,
+    ): SimpleActionResponse = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("mode", JsonPrimitive(mode))
+            put("max_nodes", JsonPrimitive(maxNodes))
+        }.toString()
+        val raw = executeAuthed(pc, "POST", "/api/v1/collab/host", body)
+        CompanionJson.decodeFromString<SimpleActionResponse>(raw)
+    }
+
+    suspend fun startCollab(
+        pc: PairedComputer,
+        confirmHighRate: Boolean = false,
+    ): SimpleActionResponse = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("confirm_high_rate", JsonPrimitive(confirmHighRate))
+        }.toString()
+        val raw = executeAuthed(pc, "POST", "/api/v1/collab/start", body)
+        CompanionJson.decodeFromString<SimpleActionResponse>(raw)
+    }
+
     suspend fun stopCollab(pc: PairedComputer): SimpleActionResponse = withContext(Dispatchers.IO) {
         val raw = executeAuthed(pc, "POST", "/api/v1/collab/stop", "{}")
+        CompanionJson.decodeFromString<SimpleActionResponse>(raw)
+    }
+
+    suspend fun closeCollab(pc: PairedComputer): SimpleActionResponse = withContext(Dispatchers.IO) {
+        val raw = executeAuthed(pc, "POST", "/api/v1/collab/close", "{}")
         CompanionJson.decodeFromString<SimpleActionResponse>(raw)
     }
 
@@ -255,6 +284,7 @@ class CompanionApi(
                 message = err.error.ifBlank { "HTTP $httpStatus" },
                 rate = err.rate,
                 targets = if (err.targets.isNotEmpty()) err.targets else err.unauthorizedTargets,
+                nodeCount = err.nodeCount,
             )
         } catch (_: Exception) {
             CompanionApiException(httpStatus, "http_$httpStatus", "HTTP $httpStatus")

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Telemetry Alerts</title>
+  <script type="application/json" id="flowbench-manifest">
+  {
+    "api_version": 1,
+    "id": "telemetry_alerts",
+    "type": "page",
+    "name": { "zh": "实时告警看板", "en": "Telemetry Alerts" },
+    "version": "1.0.0",
+    "author": "FlowBench",
+    "description": {
+      "zh": "实时监视电脑 CPU、内存、失败率与服务器在线状态，超过自定义阈值时高亮告警并记录事件。",
+      "en": "Watch live PC CPU, RAM, error rate, and server agents with customizable threshold alerts and event log."
+    },
+    "category": "tool",
+    "icon": "alerts",
+    "permissions": ["storage", "toast", "status"]
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, Roboto, sans-serif;
+      background: var(--fb-background);
+      color: var(--fb-on-background);
+    }
+    .card {
+      background: var(--fb-surface-container-lowest);
+      border-radius: 22px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .banner {
+      border-radius: 18px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .banner-ok { background: var(--fb-success-container); color: var(--fb-on-success-container); }
+    .banner-warn { background: var(--fb-warning-container); color: var(--fb-on-warning-container); }
+    .banner-danger { background: var(--fb-danger-container); color: var(--fb-on-danger-container); }
+    h2 { margin: 0 0 10px 0; font-size: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .tile {
+      background: var(--fb-surface-container-low);
+      border-radius: 16px;
+      padding: 12px;
+    }
+    .tile.alert { background: var(--fb-danger-container); color: var(--fb-on-danger-container); }
+    .label { font-size: 12px; opacity: 0.78; }
+    .val { font-size: 21px; font-weight: 700; margin-top: 4px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    input[type="number"] {
+      width: 84px;
+      border-radius: 12px;
+      border: 1px solid var(--fb-outline-variant);
+      background: var(--fb-surface-container-low);
+      color: var(--fb-on-surface);
+      padding: 8px 10px;
+      font-size: 14px;
+      text-align: right;
+    }
+    .btn {
+      border: none;
+      border-radius: 14px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--fb-primary);
+      color: var(--fb-on-primary);
+    }
+    .log-item {
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--fb-outline-variant);
+      color: var(--fb-on-surface-variant);
+    }
+    .log-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <div id="statusBanner" class="banner banner-ok"></div>
+
+  <div class="card">
+    <h2 id="metricsHeading"></h2>
+    <div class="grid">
+      <div class="tile" id="tileCpu">
+        <div class="label">CPU</div>
+        <div class="val" id="vCpu">-</div>
+      </div>
+      <div class="tile" id="tileMem">
+        <div class="label" id="lMem"></div>
+        <div class="val" id="vMem">-</div>
+      </div>
+      <div class="tile" id="tileQps">
+        <div class="label" id="lQps"></div>
+        <div class="val" id="vQps">-</div>
+      </div>
+      <div class="tile" id="tileAgents">
+        <div class="label" id="lAgents"></div>
+        <div class="val" id="vAgents">-</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 id="cfgHeading"></h2>
+    <div class="row">
+      <span id="lCpuThresh"></span>
+      <input type="number" id="inCpu" min="10" max="100" value="85" />
+    </div>
+    <div class="row">
+      <span id="lMemThresh"></span>
+      <input type="number" id="inMem" min="10" max="100" value="85" />
+    </div>
+    <button class="btn" id="saveCfgBtn"></button>
+  </div>
+
+  <div class="card">
+    <h2 id="logHeading"></h2>
+    <div id="alertLog"></div>
+  </div>
+
+  <script>
+    const tr = (zh, en) => FlowBench.tr(zh, en);
+    document.getElementById("metricsHeading").textContent = tr("核心指标", "Live Metrics");
+    document.getElementById("lMem").textContent = tr("内存", "Memory");
+    document.getElementById("lQps").textContent = tr("电脑 QPS", "PC QPS");
+    document.getElementById("lAgents").textContent = tr("在线服务器", "Online Agents");
+    document.getElementById("cfgHeading").textContent = tr("告警阈值设置", "Alert Thresholds");
+    document.getElementById("lCpuThresh").textContent = tr("CPU 告警阈值 (%)", "CPU Threshold (%)");
+    document.getElementById("lMemThresh").textContent = tr("内存告警阈值 (%)", "Memory Threshold (%)");
+    document.getElementById("saveCfgBtn").textContent = tr("保存阈值", "Save Thresholds");
+    document.getElementById("logHeading").textContent = tr("最近告警事件", "Recent Alerts");
+
+    let cpuLimit = 85;
+    let memLimit = 85;
+    let logs = [];
+    let lastAlertKey = "";
+
+    function pushLog(msg) {
+      const stamp = new Date().toLocaleTimeString();
+      logs.unshift(`[${stamp}] ${msg}`);
+      if (logs.length > 20) logs.pop();
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const el = document.getElementById("alertLog");
+      el.innerHTML = "";
+      if (!logs.length) {
+        const empty = document.createElement("div");
+        empty.className = "log-item";
+        empty.textContent = tr("暂无异常告警", "No alerts triggered yet");
+        el.appendChild(empty);
+        return;
+      }
+      logs.forEach((line) => {
+        const div = document.createElement("div");
+        div.className = "log-item";
+        div.textContent = line;
+        el.appendChild(div);
+      });
+    }
+
+    function onSnapshot(snap) {
+      const banner = document.getElementById("statusBanner");
+      if (!snap || snap.connectionState !== "online" || !snap.status) {
+        banner.className = "banner banner-warn";
+        banner.textContent = tr("等待电脑在线数据…", "Waiting for live PC connection…");
+        return;
+      }
+      const sys = snap.status.system || {};
+      const stress = snap.status.stress || {};
+      const agents = snap.status.agents || {};
+
+      const cpu = Number(sys.cpu_percent || 0);
+      const mem = Number(sys.memory_percent || 0);
+      const qps = Number(stress.qps || 0);
+      const online = Number(agents.online_count || 0);
+      const totalAgents = Array.isArray(agents.items) ? agents.items.length : 0;
+
+      document.getElementById("vCpu").textContent = `${cpu.toFixed(1)}%`;
+      document.getElementById("vMem").textContent = `${mem.toFixed(1)}%`;
+      document.getElementById("vQps").textContent = qps.toFixed(1);
+      document.getElementById("vAgents").textContent = `${online} / ${totalAgents}`;
+
+      const cpuHigh = cpu >= cpuLimit;
+      const memHigh = mem >= memLimit;
+      document.getElementById("tileCpu").className = "tile" + (cpuHigh ? " alert" : "");
+      document.getElementById("tileMem").className = "tile" + (memHigh ? " alert" : "");
+
+      const issues = [];
+      if (cpuHigh) issues.push(`CPU ${cpu.toFixed(1)}% >= ${cpuLimit}%`);
+      if (memHigh) issues.push(`${tr("内存", "RAM")} ${mem.toFixed(1)}% >= ${memLimit}%`);
+
+      if (issues.length) {
+        banner.className = "banner banner-danger";
+        banner.textContent = tr("触发阈值告警：", "Alert: ") + issues.join(" · ");
+        const key = issues.join("|");
+        if (key !== lastAlertKey) {
+          lastAlertKey = key;
+          pushLog(issues.join(" · "));
+        }
+      } else {
+        lastAlertKey = "";
+        banner.className = "banner banner-ok";
+        banner.textContent = tr(
+          `${snap.pcName || "电脑"} 运行正常 · 延迟 ${snap.latencyMs ?? "-"} ms`,
+          `${snap.pcName || "PC"} healthy · ${snap.latencyMs ?? "-"} ms latency`
+        );
+      }
+    }
+
+    document.getElementById("saveCfgBtn").addEventListener("click", async () => {
+      cpuLimit = Math.min(100, Math.max(10, Number(document.getElementById("inCpu").value) || 85));
+      memLimit = Math.min(100, Math.max(10, Number(document.getElementById("inMem").value) || 85));
+      document.getElementById("inCpu").value = cpuLimit;
+      document.getElementById("inMem").value = memLimit;
+      await FlowBench.storage.set("thresholds", { cpu: cpuLimit, mem: memLimit });
+      FlowBench.toast(tr(`已保存阈值：CPU ${cpuLimit}% / 内存 ${memLimit}%`, `Saved: CPU ${cpuLimit}% / RAM ${memLimit}%`));
+    });
+
+    (async () => {
+      const saved = await FlowBench.storage.get("thresholds", null);
+      if (saved && typeof saved === "object") {
+        cpuLimit = Number(saved.cpu) || 85;
+        memLimit = Number(saved.mem) || 85;
+        document.getElementById("inCpu").value = cpuLimit;
+        document.getElementById("inMem").value = memLimit;
+      }
+      renderLogs();
+      FlowBench.onStatus(onSnapshot);
+      FlowBench.getStatus().then(onSnapshot).catch(() => {});
+    })();
+  </script>
+</body>
+</html>

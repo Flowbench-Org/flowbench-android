@@ -41,9 +41,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +63,7 @@ import com.flowbench.companion.data.MonitorSourceItem
 import com.flowbench.companion.data.formatSpeedKbs
 import com.flowbench.companion.data.matchesMonitorSourceQuery
 import com.flowbench.companion.ui.components.ChartSeries
+import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.MetricLineChart
 import com.flowbench.companion.ui.components.MetricStatTile
 import com.flowbench.companion.ui.components.SectionCard
@@ -259,16 +257,12 @@ fun MonitorScreen(
                             300 to s.l("5 分钟", "5 min"),
                             900 to s.l("15 分钟", "15 min"),
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
-                            windows.forEachIndexed { index, (sec, label) ->
-                                SegmentedButton(
-                                    selected = state.monitorWindow == sec,
-                                    onClick = { onSelectWindow(sec) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = windows.size),
-                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                                )
-                            }
-                        }
+                        ExpressiveSegmentedRow(
+                            options = windows,
+                            selected = state.monitorWindow,
+                            onSelect = onSelectWindow,
+                            modifier = Modifier.weight(1f),
+                        )
                         FilledTonalIconButton(onClick = onTogglePaused) {
                             Icon(
                                 imageVector = if (state.monitorPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,

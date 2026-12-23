@@ -1,7 +1,9 @@
 package com.flowbench.companion.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flowbench.companion.BuildConfig
@@ -13,11 +15,13 @@ import com.flowbench.companion.data.CompanionApi
 import com.flowbench.companion.data.CompanionApiException
 import com.flowbench.companion.data.CompanionStorage
 import com.flowbench.companion.data.GITHUB_RELEASES_URL
+import com.flowbench.companion.data.LogsResponse
 import com.flowbench.companion.data.MonitorResponse
 import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.data.PairingQrPayload
 import com.flowbench.companion.data.ReleaseInfo
 import com.flowbench.companion.data.StatusResponse
+import com.flowbench.companion.data.ThemeColor
 import com.flowbench.companion.data.ThemeMode
 import com.flowbench.companion.data.UpdateVerificationException
 import com.flowbench.companion.data.cleanupOldUpdates
@@ -26,7 +30,17 @@ import com.flowbench.companion.data.isVerifiedApkFile
 import com.flowbench.companion.data.parsePairingQr
 import com.flowbench.companion.data.sanitizeTagForFilename
 import com.flowbench.companion.data.updatesCacheDir
+import com.flowbench.companion.plugins.InstalledPlugin
+import com.flowbench.companion.plugins.MarketPluginEntry
+import com.flowbench.companion.plugins.PluginHostDelegate
+import com.flowbench.companion.plugins.PluginManager
+import com.flowbench.companion.plugins.PluginMarketClient
+import com.flowbench.companion.plugins.PluginStatusSnapshot
+import com.flowbench.companion.plugins.PluginType
+import com.flowbench.companion.plugins.StarterPluginCatalog
+import com.flowbench.companion.plugins.mergeMarketAndStarterPlugins
 import com.flowbench.companion.ui.i18n.AppStrings
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,11 +70,14 @@ enum class MainTab {
     TASKS,
     SERVERS,
     MONITOR,
+    PLUGINS,
 }
 
 sealed interface PendingHighRateAction {
     data class LocalStress(val rate: Double, val targets: List<String>) : PendingHighRateAction
     data class ServerAgents(val agentIds: List<String>, val rate: Double, val targets: List<String>) :
+        PendingHighRateAction
+    data class CollabBroadcast(val rate: Double, val nodeCount: Int, val targets: List<String>) :
         PendingHighRateAction
 }
 
@@ -132,16 +149,37 @@ data class AppUiState(
     val logsLines: List<String> = emptyList(),
     val shutdownScheduled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeColor: ThemeColor = ThemeColor.BLUE,
     val dynamicColor: Boolean = true,
     val language: AppLanguage = AppLanguage.AUTO,
     val pollIntervalMs: Long = 1500L,
     val update: UpdateUiState = UpdateUiState(),
+    val installedPlugins: List<InstalledPlugin> = emptyList(),
+    val activePluginId: String? = null,
+    val marketPlugins: List<MarketPluginEntry> = emptyList(),
+    val marketLoading: Boolean = false,
+    val marketError: String? = null,
+    val marketFromCache: Boolean = false,
+    val installingMarketIds: Set<String> = emptySet(),
+    val importingPlugin: Boolean = false,
 ) {
     val activeComputer: PairedComputer?
         get() = computers.firstOrNull { it.id == activeComputerId } ?: computers.firstOrNull()
 
+    val activePlugin: InstalledPlugin?
+        get() = activePluginId?.let { id ->
+            installedPlugins.firstOrNull {
+                it.id == id && it.enabled && it.type == PluginType.PAGE && it.isReady
+            }
+        }
+
+    val activeI18nPlugin: InstalledPlugin?
+        get() = installedPlugins.firstOrNull {
+            it.enabled && it.type == PluginType.I18N && it.isReady && it.i18nData != null
+        }
+
     val canNavigateBackInMain: Boolean
-        get() = showSettings || tabBackStack.isNotEmpty() || currentTab != MainTab.OVERVIEW
+        get() = activePlugin != null || showSettings || tabBackStack.isNotEmpty() || currentTab != MainTab.OVERVIEW
 }
 
 internal fun pushTabBackStack(
@@ -158,6 +196,10 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     private val storage = CompanionStorage(application)
     private val api = CompanionApi()
     private val updater = AppUpdater(userAgent = "FlowBench-Android/${BuildConfig.VERSION_NAME}")
+    val pluginManager = PluginManager(File(application.filesDir, "plugins"))
+    private val pluginMarket = PluginMarketClient(userAgent = "FlowBench-Android/${BuildConfig.VERSION_NAME}")
+    private val marketCacheFile = File(application.cacheDir, "plugin_market_index.json")
+    private val starterPlugins: List<MarketPluginEntry> = StarterPluginCatalog.loadBundledEntries(application)
     private val deviceId = storage.getOrCreateDeviceId()
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -170,6 +212,8 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     private var monitorRefreshJob: Job? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var marketFetchJob: Job? = null
+    private var marketFetchedOnce = false
     private var consecutiveFailures = 0
     private var appInForeground = true
 
@@ -200,6 +244,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             showWizard = list.isEmpty(),
             wizardCanCancel = list.isNotEmpty(),
             themeMode = storage.getThemeMode(),
+            themeColor = storage.getThemeColor(),
             dynamicColor = storage.isDynamicColorEnabled(),
             language = storage.getLanguage(),
             pollIntervalMs = storage.getPollIntervalMs(),
@@ -207,6 +252,8 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 enabled = BuildConfig.ENABLE_IN_APP_UPDATER,
                 autoCheckEnabled = storage.isAutoCheckUpdatesEnabled(),
             ),
+            installedPlugins = pluginManager.listPlugins(),
+            marketPlugins = starterPlugins,
         )
     }
 
@@ -240,10 +287,16 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 tabBackStack = pushTabBackStack(it.currentTab, it.tabBackStack, tab),
                 lastNavigationWasBack = false,
                 showSettings = false,
+                activePluginId = null,
             )
         }
         if (tab == MainTab.MONITOR) {
             refreshMonitorNow(delayMs = 220L)
+        } else if (tab == MainTab.PLUGINS) {
+            reloadPlugins()
+            if (!marketFetchedOnce) {
+                refreshPluginMarket(manual = false)
+            }
         }
     }
 
@@ -263,6 +316,10 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun navigateBack(): Boolean {
         val current = _uiState.value
+        if (current.activePlugin != null) {
+            _uiState.update { it.copy(activePluginId = null, lastNavigationWasBack = true) }
+            return true
+        }
         if (current.showSettings) {
             _uiState.update { it.copy(showSettings = false, lastNavigationWasBack = true) }
             return true
@@ -330,6 +387,11 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(themeMode = mode) }
     }
 
+    fun setThemeColor(color: ThemeColor) {
+        storage.setThemeColor(color)
+        _uiState.update { it.copy(themeColor = color, dynamicColor = false) }
+    }
+
     fun setDynamicColor(enabled: Boolean) {
         storage.setDynamicColorEnabled(enabled)
         _uiState.update { it.copy(dynamicColor = enabled) }
@@ -351,7 +413,10 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             AppLanguage.EN -> false
             AppLanguage.AUTO -> Locale.getDefault().language.lowercase().startsWith("zh")
         }
-        return AppStrings(isZh = isZh)
+        return AppStrings(
+            isZh = isZh,
+            i18nPack = _uiState.value.activeI18nPlugin?.i18nData,
+        )
     }
 
     private fun t(zh: String, en: String): String = currentStrings().l(zh, en)
@@ -937,14 +1002,62 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         when (pending) {
             is PendingHighRateAction.LocalStress -> startLocalStress(confirmHighRate = true)
             is PendingHighRateAction.ServerAgents -> startServerAgents(pending.agentIds, confirmHighRate = true)
+            is PendingHighRateAction.CollabBroadcast -> startCollabBroadcast(confirmHighRate = true)
         }
     }
 
     // ---- Collab, Desktop Window & Audit Logs ----
 
+    fun hostCollabSession(mode: String = "relay", maxNodes: Int = 8) = runAction { pc ->
+        val res = api.hostCollab(pc, mode = mode, maxNodes = maxNodes)
+        val codeText = res.inviteCode.ifBlank { "-" }
+        emitMessage(
+            t(
+                "已发起协同测试，邀请码 $codeText",
+                "Collab session hosted, invite code $codeText",
+            )
+        )
+        fetchTick(pc)
+    }
+
+    fun startCollabBroadcast(confirmHighRate: Boolean = false) = runAction { pc ->
+        try {
+            val res = api.startCollab(pc, confirmHighRate = confirmHighRate)
+            val count = if (res.count > 0) res.count else (_uiState.value.status?.collab?.nodeCount ?: 0)
+            emitMessage(
+                t(
+                    "已向 $count 个协同节点广播开始指令",
+                    "Broadcasted start command to $count collab node(s)",
+                )
+            )
+            fetchTick(pc)
+        } catch (err: CompanionApiException) {
+            if (err.code == "high_rate_confirmation_required") {
+                val nodeCount = err.nodeCount ?: (_uiState.value.status?.collab?.nodeCount ?: 1)
+                _uiState.update {
+                    it.copy(
+                        pendingHighRate = PendingHighRateAction.CollabBroadcast(
+                            rate = err.rate ?: 0.0,
+                            nodeCount = nodeCount.coerceAtLeast(1),
+                            targets = err.targets,
+                        )
+                    )
+                }
+            } else {
+                throw err
+            }
+        }
+    }
+
     fun stopCollabBroadcast() = runAction { pc ->
         api.stopCollab(pc)
         emitMessage(t("已向协同节点广播停止指令", "Broadcasted stop command to collab nodes"))
+        fetchTick(pc)
+    }
+
+    fun closeCollabSession() = runAction { pc ->
+        api.closeCollab(pc)
+        emitMessage(t("已关闭协同测试房间", "Collaborative room closed"))
         fetchTick(pc)
     }
 
@@ -1260,6 +1373,269 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // ---- Plugins & Plugin Marketplace ----
+
+    fun reloadPlugins() {
+        val list = pluginManager.listPlugins()
+        _uiState.update { st ->
+            val keepActive = st.activePluginId?.takeIf { id ->
+                list.any { it.id == id && it.enabled && it.type == PluginType.PAGE && it.isReady }
+            }
+            st.copy(
+                installedPlugins = list,
+                activePluginId = keepActive,
+            )
+        }
+    }
+
+    fun openPlugin(pluginId: String) {
+        val target = _uiState.value.installedPlugins.firstOrNull {
+            it.id == pluginId && it.enabled && it.type == PluginType.PAGE && it.isReady
+        } ?: return
+        _uiState.update {
+            it.copy(
+                activePluginId = target.id,
+                showSettings = false,
+                lastNavigationWasBack = false,
+            )
+        }
+    }
+
+    fun closePlugin() {
+        _uiState.update { it.copy(activePluginId = null, lastNavigationWasBack = true) }
+    }
+
+    fun togglePluginEnabled(pluginId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                pluginManager.setEnabled(pluginId, enabled)
+            }
+            if (!ok) return@launch
+            val list = withContext(Dispatchers.IO) { pluginManager.listPlugins() }
+            val updated = list.firstOrNull { it.id == pluginId }
+            _uiState.update { st ->
+                st.copy(
+                    installedPlugins = list,
+                    activePluginId = if (!enabled && st.activePluginId == pluginId) null else st.activePluginId,
+                )
+            }
+            if (updated != null) {
+                val isZh = currentStrings().isZh
+                val name = updated.manifest.displayName(isZh)
+                if (updated.type == PluginType.I18N) {
+                    emitMessage(
+                        if (enabled) {
+                            t("已启用语言包：$name", "Language pack enabled: $name")
+                        } else {
+                            t("已停用语言包：$name", "Language pack disabled: $name")
+                        }
+                    )
+                } else {
+                    emitMessage(
+                        if (enabled) {
+                            t("已启用插件：$name", "Plugin enabled: $name")
+                        } else {
+                            t("已停用插件：$name", "Plugin disabled: $name")
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun removePlugin(pluginId: String) {
+        viewModelScope.launch {
+            val targetName = _uiState.value.installedPlugins
+                .firstOrNull { it.id == pluginId }
+                ?.manifest
+                ?.displayName(currentStrings().isZh)
+                ?: pluginId
+            val removed = withContext(Dispatchers.IO) {
+                pluginManager.remove(pluginId)
+            }
+            if (removed) {
+                val list = withContext(Dispatchers.IO) { pluginManager.listPlugins() }
+                _uiState.update { st ->
+                    st.copy(
+                        installedPlugins = list,
+                        activePluginId = if (st.activePluginId == pluginId) null else st.activePluginId,
+                    )
+                }
+                emitMessage(t("已删除插件：$targetName", "Plugin removed: $targetName"))
+            }
+        }
+    }
+
+    fun importPluginFromUri(uri: Uri) {
+        if (_uiState.value.importingPlugin) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(importingPlugin = true) }
+            try {
+                val app = getApplication<Application>()
+                val displayName = resolveDocumentDisplayName(app, uri)
+                val installed = withContext(Dispatchers.IO) {
+                    val stream = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Cannot read selected file")
+                    stream.use { input ->
+                        pluginManager.importFromStream(displayName, input, source = "local")
+                    }
+                }
+                val list = withContext(Dispatchers.IO) { pluginManager.listPlugins() }
+                _uiState.update { it.copy(installedPlugins = list, importingPlugin = false) }
+                val name = installed.manifest.displayName(currentStrings().isZh)
+                emitMessage(t("已导入插件：$name", "Plugin imported: $name"))
+            } catch (exc: Exception) {
+                _uiState.update { it.copy(importingPlugin = false) }
+                emitMessage(
+                    t(
+                        "导入插件失败：${exc.message ?: "文件格式无效"}",
+                        "Failed to import plugin: ${exc.message ?: "invalid package"}",
+                    )
+                )
+            }
+        }
+    }
+
+    private fun resolveDocumentDisplayName(app: Application, uri: Uri): String {
+        try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)?.trim().orEmpty()
+                        if (name.isNotEmpty()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to URI path segment
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "custom_plugin.html"
+    }
+
+    fun refreshPluginMarket(manual: Boolean = true) {
+        if (_uiState.value.marketLoading) return
+        marketFetchJob?.cancel()
+        marketFetchJob = viewModelScope.launch {
+            _uiState.update { it.copy(marketLoading = true, marketError = null) }
+            try {
+                val res = pluginMarket.fetchIndex(cacheFile = marketCacheFile)
+                marketFetchedOnce = true
+                val merged = mergeMarketAndStarterPlugins(res.index.plugins, starterPlugins)
+                _uiState.update {
+                    it.copy(
+                        marketPlugins = merged,
+                        marketLoading = false,
+                        marketFromCache = res.fromCache,
+                        marketError = if (res.fromCache && manual) res.remoteError else null,
+                    )
+                }
+            } catch (exc: CancellationException) {
+                throw exc
+            } catch (exc: Exception) {
+                _uiState.update {
+                    it.copy(
+                        marketPlugins = mergeMarketAndStarterPlugins(emptyList(), starterPlugins),
+                        marketLoading = false,
+                        marketFromCache = true,
+                        marketError = if (manual) exc.message else null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun installMarketPlugin(entry: MarketPluginEntry) {
+        if (entry.id in _uiState.value.installingMarketIds) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(installingMarketIds = it.installingMarketIds + entry.id) }
+            try {
+                val app = getApplication<Application>()
+                val (fileName, bytes) = withContext(Dispatchers.IO) {
+                    if (entry.bundledAssetPath.isNotBlank()) {
+                        StarterPluginCatalog.readBundledBytes(app, entry)
+                    } else {
+                        pluginMarket.downloadVerifiedPluginBytes(entry)
+                    }
+                }
+                val installed = withContext(Dispatchers.IO) {
+                    pluginManager.importFromBytes(
+                        fileName = fileName,
+                        bytes = bytes,
+                        source = if (entry.bundledAssetPath.isNotBlank()) "builtin" else "market",
+                    )
+                }
+                val list = withContext(Dispatchers.IO) { pluginManager.listPlugins() }
+                _uiState.update {
+                    it.copy(
+                        installedPlugins = list,
+                        installingMarketIds = it.installingMarketIds - entry.id,
+                    )
+                }
+                val name = installed.manifest.displayName(currentStrings().isZh)
+                emitMessage(t("已安装插件：$name", "Plugin installed: $name"))
+            } catch (exc: Exception) {
+                _uiState.update { it.copy(installingMarketIds = it.installingMarketIds - entry.id) }
+                emitMessage(
+                    t(
+                        "安装插件失败：${exc.message ?: "网络或校验异常"}",
+                        "Failed to install plugin: ${exc.message ?: "download or checksum error"}",
+                    )
+                )
+            }
+        }
+    }
+
+    fun buildSanitizedStatusSnapshot(): PluginStatusSnapshot {
+        val st = _uiState.value
+        val activePc = st.activeComputer
+        return PluginStatusSnapshot(
+            connectionState = st.connectionState.name.lowercase(),
+            connectionError = st.connectionError,
+            latencyMs = st.latencyMs,
+            pcName = st.status?.pc?.hostname?.ifBlank { activePc?.pcName.orEmpty() }
+                ?: activePc?.pcName.orEmpty(),
+            hostKind = activePc?.activeHostKind.orEmpty(),
+            status = st.status,
+        )
+    }
+
+    fun createPluginHostDelegate(): PluginHostDelegate = object : PluginHostDelegate {
+        override fun showToast(message: String) {
+            emitMessage(message)
+        }
+
+        override fun currentStatusSnapshot(): PluginStatusSnapshot = buildSanitizedStatusSnapshot()
+
+        override suspend fun fetchMonitor(source: String, windowSeconds: Int): MonitorResponse? {
+            val pc = _uiState.value.activeComputer ?: return null
+            return api.getMonitor(pc, source, windowSeconds)
+        }
+
+        override suspend fun fetchLogs(limit: Int): LogsResponse? {
+            val pc = _uiState.value.activeComputer ?: return null
+            return api.getLogs(pc, limit)
+        }
+
+        override fun controlStartStress() = startLocalStress(confirmHighRate = false)
+
+        override fun controlPauseStress() = pauseLocalStress()
+
+        override fun controlResumeStress() = resumeLocalStress()
+
+        override fun controlStopStress() = stopLocalStress()
+
+        override fun controlRefreshAgents() = refreshServerAgents()
+
+        override fun controlCommandAgents(command: String, agentIds: List<String>) {
+            when (command) {
+                "pause" -> pauseServerAgents(agentIds)
+                "resume" -> resumeServerAgents(agentIds)
+                "stop" -> stopServerAgents(agentIds)
+            }
+        }
+    }
+
     private fun runAction(block: suspend (PairedComputer) -> Unit) {
         val pc = _uiState.value.activeComputer ?: return
         viewModelScope.launch {
@@ -1284,7 +1660,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun emitMessage(text: String) {
+    internal fun emitMessage(text: String) {
         _messages.tryEmit(text)
     }
 }

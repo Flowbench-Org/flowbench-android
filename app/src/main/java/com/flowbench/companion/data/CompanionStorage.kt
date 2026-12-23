@@ -14,6 +14,18 @@ enum class ThemeMode(val key: String) {
     }
 }
 
+enum class ThemeColor(val key: String) {
+    BLUE("blue"),
+    TEAL("teal"),
+    PURPLE("purple"),
+    ROSE("rose"),
+    ORANGE("orange");
+
+    companion object {
+        fun fromKey(key: String?): ThemeColor = entries.firstOrNull { it.key == key } ?: BLUE
+    }
+}
+
 enum class AppLanguage(val key: String) {
     AUTO("auto"),
     ZH("zh"),
@@ -63,6 +75,15 @@ class CompanionStorage(context: Context) {
         prefs.edit().putString(KEY_THEME_MODE, mode.key).apply()
     }
 
+    fun getThemeColor(): ThemeColor = ThemeColor.fromKey(prefs.getString(KEY_THEME_COLOR, null))
+
+    fun setThemeColor(color: ThemeColor) {
+        prefs.edit()
+            .putString(KEY_THEME_COLOR, color.key)
+            .putBoolean(KEY_DYNAMIC_COLOR, false)
+            .apply()
+    }
+
     fun isDynamicColorEnabled(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
 
     fun setDynamicColorEnabled(enabled: Boolean) {
@@ -101,6 +122,7 @@ class CompanionStorage(context: Context) {
         private const val KEY_COMPUTERS = "paired_computers"
         private const val KEY_ACTIVE_PC = "active_pc_id"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_THEME_COLOR = "theme_color"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_POLL_INTERVAL_MS = "poll_interval_ms"

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Hello Plugin</title>
+  <script type="application/json" id="flowbench-manifest">
+  {
+    "api_version": 1,
+    "id": "hello_plugin",
+    "type": "page",
+    "name": { "zh": "你好插件", "en": "Hello Plugin" },
+    "version": "1.0.0",
+    "author": "FlowBench",
+    "description": {
+      "zh": "官方单文件 HTML 示例插件：演示 Material You 配色变量、持久化存储与电脑实时遥测读取。",
+      "en": "Official single-file HTML example demonstrating Material You CSS vars, persistent storage, and live PC telemetry."
+    },
+    "category": "tool",
+    "icon": "code",
+    "permissions": ["storage", "toast", "status"]
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, Roboto, sans-serif;
+      background: var(--fb-background);
+      color: var(--fb-on-background);
+    }
+    .card {
+      background: var(--fb-surface-container-lowest);
+      border-radius: 22px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    h2 { margin: 0 0 8px 0; font-size: 18px; }
+    p { margin: 0 0 12px 0; font-size: 13px; color: var(--fb-on-surface-variant); line-height: 1.5; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .tile {
+      background: var(--fb-surface-container-low);
+      border-radius: 16px;
+      padding: 12px;
+    }
+    .tile-label { font-size: 12px; color: var(--fb-on-surface-variant); }
+    .tile-val { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--fb-on-surface); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 14px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--fb-primary);
+      color: var(--fb-on-primary);
+    }
+    .btn-tonal {
+      background: var(--fb-secondary-container);
+      color: var(--fb-on-secondary-container);
+      margin-left: 8px;
+    }
+    .meta { font-size: 12px; color: var(--fb-on-surface-variant); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 id="title"></h2>
+    <p id="desc"></p>
+    <div>
+      <button class="btn" id="clickBtn"></button>
+      <button class="btn btn-tonal" id="resetBtn"></button>
+    </div>
+    <div class="meta" id="metaInfo"></div>
+  </div>
+
+  <div class="card">
+    <h2 id="liveTitle"></h2>
+    <div class="grid">
+      <div class="tile">
+        <div class="tile-label" id="lblPc"></div>
+        <div class="tile-val" id="valPc">-</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label" id="lblLatency"></div>
+        <div class="tile-val" id="valLatency">-</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">CPU</div>
+        <div class="tile-val" id="valCpu">-</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label" id="lblQps"></div>
+        <div class="tile-val" id="valQps">-</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tr = (zh, en) => FlowBench.tr(zh, en);
+    document.getElementById("title").textContent = tr("你好，来自安卓插件！", "Hello from Android Plugin!");
+    document.getElementById("desc").textContent = tr(
+      "这个插件只有一个 .html 文件，会自动跟随 FlowBench 的深浅色与 Material You 动态取色，并可读写私有存储和实时状态。",
+      "This single-file .html plugin automatically adapts to Material You dark/light themes and reads live telemetry safely."
+    );
+    document.getElementById("liveTitle").textContent = tr("实时电脑概览", "Live PC Snapshot");
+    document.getElementById("lblPc").textContent = tr("已连接电脑", "Connected PC");
+    document.getElementById("lblLatency").textContent = tr("连接延迟", "Latency");
+    document.getElementById("lblQps").textContent = tr("当前 QPS", "Live QPS");
+    document.getElementById("resetBtn").textContent = tr("清零", "Reset");
+    document.getElementById("metaInfo").textContent =
+      `FlowBench v${FlowBench.appVersion} · Plugin ${FlowBench.pluginId} v${FlowBench.pluginVersion}`;
+
+    let count = 0;
+    const clickBtn = document.getElementById("clickBtn");
+
+    function renderButton() {
+      clickBtn.textContent = tr(`点我试试 (${count})`, `Click Me (${count})`);
+    }
+
+    FlowBench.storage.get("click_count", 0).then((v) => {
+      count = Number(v) || 0;
+      renderButton();
+    });
+
+    clickBtn.addEventListener("click", async () => {
+      count += 1;
+      renderButton();
+      await FlowBench.storage.set("click_count", count);
+      FlowBench.toast(tr(`已点击 ${count} 次（计数已持久化）`, `Clicked ${count} times (persisted)`));
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", async () => {
+      count = 0;
+      renderButton();
+      await FlowBench.storage.remove("click_count");
+      FlowBench.toast(tr("计数已清零", "Counter reset"));
+    });
+
+    function renderStatus(snap) {
+      if (!snap) return;
+      document.getElementById("valPc").textContent = snap.pcName || "-";
+      document.getElementById("valLatency").textContent =
+        snap.latencyMs != null ? `${snap.latencyMs} ms` : snap.connectionState || "-";
+      const sys = snap.status && snap.status.system;
+      const stress = snap.status && snap.status.stress;
+      document.getElementById("valCpu").textContent =
+        sys ? `${Number(sys.cpu_percent || 0).toFixed(1)}%` : "-";
+      document.getElementById("valQps").textContent =
+        stress ? Number(stress.qps || 0).toFixed(1) : "-";
+    }
+
+    FlowBench.onStatus(renderStatus);
+    FlowBench.getStatus().then(renderStatus).catch(() => {});
+  </script>
+</body>
+</html>

@@ -85,6 +85,7 @@ data class ApiErrorBody(
     val code: String = "",
     val error: String = "",
     val rate: Double? = null,
+    @SerialName("node_count") val nodeCount: Int? = null,
     val targets: List<String> = emptyList(),
     @SerialName("unauthorized_targets") val unauthorizedTargets: List<String> = emptyList(),
 )
@@ -260,16 +261,36 @@ data class AgentsStatus(
 )
 
 @Serializable
+data class CollabNodeItem(
+    val name: String = "",
+    val state: String = "waiting",
+    val total: Long = 0L,
+    val success: Long = 0L,
+    val fail: Long = 0L,
+    val qps: Double = 0.0,
+    @SerialName("bytes_tx") val bytesTx: Long = 0L,
+)
+
+@Serializable
 data class CollabStatus(
     val role: String = "idle",
     val active: Boolean = false,
     val mode: String = "relay",
     @SerialName("invite_code") val inviteCode: String = "",
+    @SerialName("invite_remaining_seconds") val inviteRemainingSeconds: Int = -1,
+    @SerialName("max_nodes") val maxNodes: Int = 0,
+    @SerialName("relay_connected") val relayConnected: Boolean = false,
+    @SerialName("relay_addr") val relayAddr: String = "",
+    @SerialName("lan_address") val lanAddress: String = "",
+    @SerialName("node_name") val nodeName: String = "",
     @SerialName("node_count") val nodeCount: Int = 0,
     val total: Long = 0L,
     val success: Long = 0L,
+    val fail: Long = 0L,
     val qps: Double = 0.0,
     @SerialName("bytes_tx") val bytesTx: Long = 0L,
+    val nodes: List<CollabNodeItem> = emptyList(),
+    val logs: List<String> = emptyList(),
 )
 
 @Serializable
@@ -318,6 +339,8 @@ data class SimpleActionResponse(
     val command: String = "",
     val action: String = "",
     @SerialName("delay_seconds") val delaySeconds: Int = 0,
+    @SerialName("invite_code") val inviteCode: String = "",
+    val mode: String = "",
     val count: Int = 0,
     val results: List<BatchItemResult> = emptyList(),
 )
@@ -335,6 +358,7 @@ class CompanionApiException(
     override val message: String,
     val rate: Double? = null,
     val targets: List<String> = emptyList(),
+    val nodeCount: Int? = null,
 ) : Exception(message)
 
 fun parsePairingQr(raw: String): PairingQrPayload? {

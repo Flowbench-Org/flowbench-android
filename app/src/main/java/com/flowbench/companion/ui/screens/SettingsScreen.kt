@@ -3,11 +3,16 @@ package com.flowbench.companion.ui.screens
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -47,9 +56,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -68,6 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,13 +85,16 @@ import com.flowbench.companion.BuildConfig
 import com.flowbench.companion.R
 import com.flowbench.companion.data.AppLanguage
 import com.flowbench.companion.data.PairedComputer
+import com.flowbench.companion.data.ThemeColor
 import com.flowbench.companion.data.ThemeMode
+import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
+import com.flowbench.companion.ui.theme.scheme
 import com.flowbench.companion.viewmodel.AppUiState
 import com.flowbench.companion.viewmodel.UpdateStatus
 import kotlinx.coroutines.CancellationException
@@ -98,6 +110,7 @@ fun SettingsScreen(
     onAddComputer: () -> Unit,
     onSetPollInterval: (Long) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onSetThemeColor: (ThemeColor) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
     onShowDesktopWindow: () -> Unit,
@@ -109,6 +122,8 @@ fun SettingsScreen(
     onOpenUpdateDialog: () -> Unit,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
     onOpenReleasesInBrowser: () -> Unit,
+    onDisableLanguagePack: (String) -> Unit = {},
+    onOpenPluginsTab: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
@@ -335,16 +350,11 @@ fun SettingsScreen(
                             3000L to s.l("3 秒", "3s"),
                             5000L to s.l("5 秒", "5s"),
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            options.forEachIndexed { idx, (ms, label) ->
-                                SegmentedButton(
-                                    selected = state.pollIntervalMs == ms,
-                                    onClick = { onSetPollInterval(ms) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                                )
-                            }
-                        }
+                        ExpressiveSegmentedRow(
+                            options = options,
+                            selected = state.pollIntervalMs,
+                            onSelect = onSetPollInterval,
+                        )
                     }
                 }
             }
@@ -362,16 +372,11 @@ fun SettingsScreen(
                             ThemeMode.LIGHT to s.l("浅色", "Light"),
                             ThemeMode.DARK to s.l("深色", "Dark"),
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            themes.forEachIndexed { idx, (mode, label) ->
-                                SegmentedButton(
-                                    selected = state.themeMode == mode,
-                                    onClick = { onSetThemeMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = themes.size),
-                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                                )
-                            }
-                        }
+                        ExpressiveSegmentedRow(
+                            options = themes,
+                            selected = state.themeMode,
+                            onSelect = onSetThemeMode,
+                        )
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Row(
@@ -391,18 +396,54 @@ fun SettingsScreen(
                             }
                         }
 
+                        ThemeColorPicker(
+                            selected = if (state.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                null
+                            } else {
+                                state.themeColor
+                            },
+                            onSelect = onSetThemeColor,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                         val langs = listOf(
                             AppLanguage.AUTO to s.l("跟随系统", "Auto"),
                             AppLanguage.ZH to "简体中文",
                             AppLanguage.EN to "English",
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            langs.forEachIndexed { idx, (lang, label) ->
-                                SegmentedButton(
-                                    selected = state.language == lang,
-                                    onClick = { onSetLanguage(lang) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = langs.size),
-                                    label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        ExpressiveSegmentedRow(
+                            options = langs,
+                            selected = state.language,
+                            onSelect = onSetLanguage,
+                        )
+
+                        state.activeI18nPlugin?.let { pack ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = s.l(
+                                        "语言包已生效：${pack.manifest.displayName(s.isZh)}",
+                                        "Active language pack: ${pack.manifest.displayName(s.isZh)}",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = sem.info,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onDisableLanguagePack(pack.id) }) {
+                                    Text(s.l("停用", "Disable"))
+                                }
+                            }
+                        } ?: run {
+                            TextButton(
+                                onClick = onOpenPluginsTab,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = s.l("需要更多语言或自定义工具？前往「插件」管理 →", "Need more languages or custom tools? Manage Plugins →"),
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                         }
@@ -431,9 +472,10 @@ fun SettingsScreen(
                                     upd.hasUpdate && upd.release != null -> {
                                         StatusPill(
                                             text = s.l("新版本 ${upd.release.tagName}", "New ${upd.release.tagName}"),
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            dotColor = MaterialTheme.colorScheme.primary,
+                                            containerColor = sem.infoContainer.copy(alpha = 0.6f),
+                                            contentColor = sem.info,
+                                            dotColor = sem.info,
+                                            border = BorderStroke(1.2.dp, sem.info.copy(alpha = 0.8f)),
                                         )
                                     }
 
@@ -736,5 +778,56 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeColorPicker(selected: ThemeColor?, onSelect: (ThemeColor) -> Unit) {
+    val s = LocalAppStrings.current
+    val dark = LocalIsDarkTheme.current
+    fun label(color: ThemeColor) = when (color) {
+        ThemeColor.BLUE -> s.l("经典蓝", "Classic blue")
+        ThemeColor.TEAL -> s.l("青绿", "Teal")
+        ThemeColor.PURPLE -> s.l("紫罗兰", "Violet")
+        ThemeColor.ROSE -> s.l("玫红", "Rose")
+        ThemeColor.ORANGE -> s.l("暖橙", "Warm orange")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(s.l("主题色", "Theme color"), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = selected?.let(::label) ?: s.l("跟随壁纸", "Wallpaper"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            ThemeColor.entries.forEach { color ->
+                val scheme = color.scheme(dark)
+                val checked = color == selected
+                val name = label(color)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .selectable(selected = checked, role = Role.RadioButton, onClick = { onSelect(color) })
+                        .semantics { contentDescription = name }
+                        .padding(2.dp)
+                        .then(if (checked) Modifier.border(2.dp, scheme.primary, CircleShape) else Modifier)
+                        .padding(5.dp)
+                        .background(scheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onPrimary)
+                    }
+                }
+            }
+        }
     }
 }

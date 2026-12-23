@@ -29,6 +29,7 @@
   <a href="https://flowbench.org/android">官网</a> ·
   <a href="#应用截图">应用截图</a> ·
   <a href="#功能特性">功能特性</a> ·
+  <a href="PLUGINS.md">插件</a> ·
   <a href="#安装与配对普通用户">安装与配对</a> ·
   <a href="https://github.com/Flowbench-Org/FlowBench">桌面端</a>
 </p>
@@ -46,11 +47,17 @@
 ## 应用截图
 
 <p align="center">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/1_overview.png" width="19%" alt="概览">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/2_tasks.png" width="19%" alt="任务">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/3_servers.png" width="19%" alt="服务器">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/4_monitor.png" width="19%" alt="监控">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/5_settings.png" width="19%" alt="设置">
+  <img src="./docs/screenshots/overview.png" width="24%" alt="概览">
+  <img src="./docs/screenshots/local-test.png" width="24%" alt="本地测试">
+  <img src="./docs/screenshots/collab.png" width="24%" alt="协同测试">
+  <img src="./docs/screenshots/servers.png" width="24%" alt="服务器">
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/monitor.png" width="24%" alt="监控">
+  <img src="./docs/screenshots/plugins.png" width="24%" alt="已安装插件">
+  <img src="./docs/screenshots/marketplace.png" width="24%" alt="插件市场">
+  <img src="./docs/screenshots/settings.png" width="24%" alt="设置与设备">
 </p>
 
 ## 功能特性
@@ -62,6 +69,7 @@
 | ⚡ **任务** | 实时遥测数据（已发送 / 成功 / 失败 / 实时 QPS / 平均延迟 / 活跃线程 / 总发送流量）、分目标实时统计、只读测试计划与目标授权进度条、最近一次汇总报告（Avg / P50 / P90 / P99 延迟与失败原因分布）、协同测试主控一键广播停止 |
 | 🖥️ **服务器** | 支持按名称 / ID / 主机名 / 系统 / 在线与任务状态搜索；支持全选 / 全选匹配 / 仅选在线；全部服务器汇总卡片（综合进度、总发送流量、合计实时 QPS、总请求/成功/失败、成功率、加权平均延迟、活跃线程、全部节点实时带宽）；批量与单节点启动/暂停/继续/停止；一键跳转至该节点实时监控 |
 | 📈 **实时监控** | 自由切换本机电脑或任意已连接服务器节点（支持搜索与完整列表弹窗），支持 `1 分钟` / `5 分钟` / `15 分钟` 时间窗口、曲线暂停/继续刷新，展示 CPU / 内存趋势曲线与网络上下行吞吐速率曲线 |
+| 🧩 **插件与市场** | 支持用户自制**沙箱 WebView 页面插件**（`.html` / `.zip` / `.fbplugin`，自动注入 Material You 配色变量、`window.FlowBench` 权限隔离 SDK 与调试控制台）与即时生效的 **JSON 语言包**（`.json`），支持本地导入与 SHA-256 校验插件市场。详见 [`PLUGINS.md`](PLUGINS.md) |
 | ⚙️ **设置与电脑工具** | 管理已配对电脑、自定义数据刷新频率（`1 秒` / `1.5 秒` / `3 秒` / `5 秒`）、跟随系统/浅色/深色主题、**Android 12+ Material You 动态取色**、跟随系统/简体中文/English 语言切换、远程唤起电脑窗口、查看电脑端审计日志、远程关闭电脑（10 秒倒计时且可取消，受电脑端权限开关保护），以及 **GitHub Releases 应用内检查更新与下载安装**（GitHub 分发版） |
 
 ## 安全与合规设计

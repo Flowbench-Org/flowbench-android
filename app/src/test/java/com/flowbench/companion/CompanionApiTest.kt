@@ -13,6 +13,7 @@ import com.flowbench.companion.data.formatSpeedKbs
 import com.flowbench.companion.data.matchesAgentQuery
 import com.flowbench.companion.data.matchesMonitorSourceQuery
 import com.flowbench.companion.data.parsePairingQr
+import com.flowbench.companion.ui.i18n.AppStrings
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -165,7 +166,7 @@ class CompanionApiTest {
                     "system":{"timestamp":"2026-12-14T14:00:00+08:00","cpu_percent":24.5,"memory_percent":51.0,"memory_used_gb":16.3,"memory_total_gb":32.0,"download_kbs":128.0,"upload_kbs":512.0,"tcp_connections":44,"process_count":190},
                     "stress":{"state":"paused","running":true,"paused":true,"progress":0.4,"elapsed_seconds":12.0,"duration_seconds":30.0,"total":500,"success":498,"fail":2,"qps":0.0,"avg_ms":10.5,"active_threads":0,"bytes_tx":65536,"last_error":"","targets":[],"plan":{"targets":["127.0.0.1"],"protocol":"HTTP","port":80,"threads":8,"rate":100,"duration_seconds":30,"authorized_count":1,"total_count":1,"all_authorized":true},"last_report":null},
                     "agents":{"configured":true,"connection":"ok","connection_error":"","online_count":1,"running_count":1,"paused_count":0,"total_qps":88.5,"total_requests":1000,"total_success":999,"total_fail":1,"total_tx":102400,"total_active":8,"avg_ms":8.1,"progress":0.5,"total_upload_kbs":90.0,"total_download_kbs":10.0,"items":[{"agent_id":"srv-1","name":"Node-1","os":"linux","hostname":"ubuntu","platform":"Linux","online":true,"limits":{"max_rate":100.0,"max_duration":300,"max_threads":16,"max_packet_size":65536,"protocols":["HTTP"]},"job":{"state":"running","job_id":"j1","progress":0.5,"total":1000,"success":999,"fail":1,"qps":88.5,"avg_ms":8.1,"active":8,"bytes_tx":102400,"error":""},"metrics_status":"ok","metrics":{"cpu_percent":30.0,"memory_percent":40.0,"memory_used_gb":1.6,"memory_total_gb":4.0,"download_kbs":10.0,"upload_kbs":90.0,"tcp_connections":12,"process_count":70}}]},
-                    "collab":{"role":"idle","active":false,"mode":"relay","invite_code":"","node_count":0,"total":0,"success":0,"qps":0.0,"bytes_tx":0}
+                    "collab":{"role":"host","active":true,"mode":"relay","invite_code":"ABCD2345","invite_remaining_seconds":210,"max_nodes":8,"relay_connected":true,"relay_addr":"Public MQTT relay (broker.hivemq.com)","lan_address":"","node_name":"","node_count":2,"total":500,"success":495,"fail":5,"qps":62.5,"bytes_tx":65536,"nodes":[{"name":"Node-Alpha","state":"running","total":500,"success":495,"fail":5,"qps":62.5,"bytes_tx":65536},{"name":"Node-Beta","state":"waiting","total":0,"success":0,"fail":0,"qps":0.0,"bytes_tx":0}],"logs":["[17:00:00] Invite generated: ABCD2345"]}
                 }"""
             )
         )
@@ -181,6 +182,17 @@ class CompanionApiTest {
         assertEquals(8.1, status.agents.avgMs, 0.01)
         assertEquals(0.5, status.agents.progress, 0.01)
         assertEquals(90.0, status.agents.totalUploadKbs, 0.01)
+        assertTrue(status.collab.active)
+        assertEquals("host", status.collab.role)
+        assertEquals("ABCD2345", status.collab.inviteCode)
+        assertEquals(210, status.collab.inviteRemainingSeconds)
+        assertEquals(8, status.collab.maxNodes)
+        assertTrue(status.collab.relayConnected)
+        assertEquals(5L, status.collab.fail)
+        assertEquals(2, status.collab.nodes.size)
+        assertEquals("Node-Alpha", status.collab.nodes[0].name)
+        assertEquals("waiting", status.collab.nodes[1].state)
+        assertEquals(1, status.collab.logs.size)
 
         // 3b. Remote shutdown & cancel endpoints + power_disabled error
         server.enqueue(MockResponse().setBody("""{"ok":true,"action":"shutdown","delay_seconds":10}"""))
@@ -225,6 +237,101 @@ class CompanionApiTest {
         assertEquals(409, caught!!.httpStatus)
         assertEquals("high_rate_confirmation_required", caught.code)
         assertEquals(1000.0, caught.rate!!, 0.01)
+
+        // 5. Collaborative host / start (high-rate + confirmed) / close endpoints
+        server.enqueue(MockResponse().setBody("""{"ok":true,"invite_code":"RELAY999","mode":"relay"}"""))
+        val hostRes = api.hostCollab(pc, mode = "relay", maxNodes = 8)
+        assertTrue(hostRes.ok)
+        assertEquals("RELAY999", hostRes.inviteCode)
+        assertEquals("relay", hostRes.mode)
+
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"ok":false,"code":"high_rate_confirmation_required","error":"High rate","rate":800.0,"node_count":3,"targets":["127.0.0.1"]}"""
+            )
+        )
+        var collabHr: CompanionApiException? = null
+        try {
+            api.startCollab(pc, confirmHighRate = false)
+        } catch (e: CompanionApiException) {
+            collabHr = e
+        }
+        assertNotNull(collabHr)
+        assertEquals("high_rate_confirmation_required", collabHr!!.code)
+        assertEquals(800.0, collabHr.rate!!, 0.01)
+        assertEquals(3, collabHr.nodeCount)
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"count":3,"state":"running"}"""))
+        val startCollabRes = api.startCollab(pc, confirmHighRate = true)
+        assertTrue(startCollabRes.ok)
+        assertEquals(3, startCollabRes.count)
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"state":"idle"}"""))
+        val closeCollabRes = api.closeCollab(pc)
+        assertTrue(closeCollabRes.ok)
+    }
+
+    @Test
+    fun appStrings_localizeCollabLogsAndRelayAddrInEnglishAndChinese() {
+        val en = AppStrings(isZh = false)
+        val zh = AppStrings(isZh = true)
+
+        assertEquals(
+            "Public MQTT relay (broker.hivemq.com)",
+            en.localizeCollabRelayAddr("公共 MQTT 中继 (broker.hivemq.com)"),
+        )
+        assertEquals(
+            "公共 MQTT 中继 (broker.hivemq.com)",
+            zh.localizeCollabRelayAddr("Public MQTT relay (broker.hivemq.com)"),
+        )
+
+        // Desktop in Chinese -> Android in English
+        assertEquals(
+            "[19:10:01] Invite generated: ABCD2345 (relay via Public MQTT relay (broker.hivemq.com))",
+            en.localizeCollabLogLine("[19:10:01] 已生成邀请码 ABCD2345（中继模式，通过 公共 MQTT 中继 (broker.hivemq.com) 中转）"),
+        )
+        assertEquals(
+            "[19:10:03] Relay ready, invite code ABCD2345 (via Public MQTT relay (broker.hivemq.com))",
+            en.localizeCollabLogLine("[19:10:03] 中继模式已就绪，邀请码 ABCD2345（通过 公共 MQTT 中继 (broker.hivemq.com)）"),
+        )
+        assertEquals(
+            "[19:10:05] Node Worker-01 joined",
+            en.localizeCollabLogLine("[19:10:05] 节点 Worker-01 已加入"),
+        )
+        assertEquals(
+            "[19:10:10] Start broadcast from mobile: HTTP://127.0.0.1:80",
+            en.localizeCollabLogLine("[19:10:10] 手机端已广播开始: HTTP://127.0.0.1:80"),
+        )
+        assertEquals(
+            "[19:10:40] Node Worker-01 finished: total 1000  success 998  failed 2  sent 128 KB",
+            en.localizeCollabLogLine("[19:10:40] 节点 Worker-01 压测完成：总请求 1000  成功 998  失败 2  发送 128 KB"),
+        )
+        assertEquals(
+            "[19:10:41] Stop broadcast from mobile",
+            en.localizeCollabLogLine("[19:10:41] 手机端已广播停止"),
+        )
+        assertEquals(
+            "[19:10:42] Collab room closed from mobile",
+            en.localizeCollabLogLine("[19:10:42] 手机端已关闭协同房间"),
+        )
+        assertEquals(
+            "[19:10:45] Join failed: Invite code expired",
+            en.localizeCollabLogLine("[19:10:45] 加入失败: 邀请码已过期"),
+        )
+
+        // Desktop in English -> Android in Chinese
+        assertEquals(
+            "[19:11:00] 节点 Worker-01 已加入",
+            zh.localizeCollabLogLine("[19:11:00] Node Worker-01 joined"),
+        )
+        assertEquals(
+            "[19:11:05] 手机端已广播开始: HTTPS://example.test:443",
+            zh.localizeCollabLogLine("[19:11:05] Start broadcast from mobile: HTTPS://example.test:443"),
+        )
+        assertEquals(
+            "[19:11:10] 已广播停止",
+            zh.localizeCollabLogLine("[19:11:10] Stop broadcast"),
+        )
     }
 
     @Test

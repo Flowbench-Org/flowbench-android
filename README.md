@@ -29,6 +29,7 @@
   <a href="https://flowbench.org/android">Website</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
+  <a href="PLUGINS.md">Plugins</a> ·
   <a href="#install-end-users">Install</a> ·
   <a href="https://github.com/Flowbench-Org/FlowBench">Desktop</a>
 </p>
@@ -46,11 +47,17 @@
 ## Screenshots
 
 <p align="center">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/1_overview.png" width="19%" alt="Overview">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/2_tasks.png" width="19%" alt="Tasks">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/3_servers.png" width="19%" alt="Servers">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/4_monitor.png" width="19%" alt="Monitor">
-  <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/5_settings.png" width="19%" alt="Settings">
+  <img src="./docs/screenshots/overview.png" width="24%" alt="Overview">
+  <img src="./docs/screenshots/local-test.png" width="24%" alt="Local test">
+  <img src="./docs/screenshots/collab.png" width="24%" alt="Collaborative test">
+  <img src="./docs/screenshots/servers.png" width="24%" alt="Server agents">
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/monitor.png" width="24%" alt="Monitor">
+  <img src="./docs/screenshots/plugins.png" width="24%" alt="Installed plugins">
+  <img src="./docs/screenshots/marketplace.png" width="24%" alt="Plugin marketplace">
+  <img src="./docs/screenshots/settings.png" width="24%" alt="Settings and devices">
 </p>
 
 ## Features
@@ -62,6 +69,7 @@
 | ⚡ **Tasks** | Live telemetry (Sent / Success / Failed / Live QPS / Avg Latency / Active Threads / Total Sent Traffic), per-target live breakdown, read-only PC test plan with target authorization progress, latest summary report (Avg / P50 / P90 / P99 latency & error breakdown), and collaborative session broadcast stop |
 | 🖥️ **Server Agents** | Searchable server list (name, ID, hostname, OS, online/job state), Select All / Select Filtered / Online-Only selection, All-Servers Aggregate telemetry (combined progress, total sent traffic, total QPS, success rate, weighted avg latency, combined server bandwidth), batch & per-node Start / Pause / Resume / Stop, and one-tap jump to node monitor |
 | 📈 **Live Monitor** | Switch between your PC and any connected server agent (with inline search and full picker sheet), selectable `1 min` / `5 min` / `15 min` time windows, pause/resume chart toggle, live CPU & Memory trend chart and Network Upload/Download throughput chart |
+| 🧩 **Plugins & Marketplace** | Extensible sandboxed **HTML/JS WebView page plugins** (`.html` / `.zip` / `.fbplugin`, automatic Material You CSS theming + permission-gated `window.FlowBench` SDK + in-app console) and instant **JSON language packs** (`.json`), with local file import and SHA-256-verified Plugin Marketplace. See [`PLUGINS.md`](PLUGINS.md) |
 | ⚙️ **Settings & Desktop Utilities** | Manage multiple paired PCs, configurable polling interval (`1s` / `1.5s` / `3s` / `5s`), System / Light / Dark themes, **Android 12+ Material You Dynamic Color**, Auto / 中文 / English language switcher, bring desktop window to front, view desktop audit logs, remote PC shutdown (10s countdown with cancel, gated by desktop permission), and **GitHub Releases in-app updater** (GitHub flavor) |
 
 ## Security & Compliance

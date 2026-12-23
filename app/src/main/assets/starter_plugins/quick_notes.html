@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Quick Notes</title>
+  <script type="application/json" id="flowbench-manifest">
+  {
+    "api_version": 1,
+    "id": "quick_notes",
+    "type": "page",
+    "name": { "zh": "快速备注", "en": "Quick Notes" },
+    "version": "1.0.0",
+    "author": "FlowBench",
+    "description": {
+      "zh": "记录压测备忘与待办清单，数据保存在插件私有存储中，离线也随时可查。",
+      "en": "Save local load-test notes and checklists in isolated plugin storage, accessible offline."
+    },
+    "category": "tool",
+    "icon": "notes",
+    "permissions": ["storage", "toast", "status"]
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, Roboto, sans-serif;
+      background: var(--fb-background);
+      color: var(--fb-on-background);
+    }
+    .card {
+      background: var(--fb-surface-container-lowest);
+      border-radius: 22px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    h2 { margin: 0 0 8px 0; font-size: 17px; }
+    .sub { font-size: 12px; color: var(--fb-on-surface-variant); margin-bottom: 12px; }
+    textarea, input[type="text"] {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--fb-outline-variant);
+      background: var(--fb-surface-container-low);
+      color: var(--fb-on-surface);
+      padding: 12px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+    }
+    textarea:focus, input[type="text"]:focus {
+      border-color: var(--fb-primary);
+    }
+    textarea { min-height: 120px; resize: vertical; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    .btn {
+      border: none;
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--fb-primary);
+      color: var(--fb-on-primary);
+      white-space: nowrap;
+    }
+    .btn-tonal {
+      background: var(--fb-secondary-container);
+      color: var(--fb-on-secondary-container);
+    }
+    .todo-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--fb-surface-container-low);
+      margin-top: 8px;
+    }
+    .todo-text { flex: 1; font-size: 14px; word-break: break-word; }
+    .todo-text.done { text-decoration: line-through; color: var(--fb-on-surface-variant); }
+    .del-btn {
+      border: none;
+      background: transparent;
+      color: var(--fb-danger);
+      font-weight: 700;
+      font-size: 16px;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .empty { font-size: 13px; color: var(--fb-on-surface-variant); margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 id="noteHeading"></h2>
+    <div class="sub" id="envSub"></div>
+    <textarea id="noteBox"></textarea>
+    <div class="row">
+      <button class="btn" id="saveBtn"></button>
+      <button class="btn btn-tonal" id="stampBtn"></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 id="todoHeading"></h2>
+    <div class="row" style="margin-top:0">
+      <input type="text" id="todoInput" />
+      <button class="btn" id="addTodoBtn"></button>
+    </div>
+    <div id="todoList"></div>
+  </div>
+
+  <script>
+    const tr = (zh, en) => FlowBench.tr(zh, en);
+    document.getElementById("noteHeading").textContent = tr("压测随手记", "Scratchpad");
+    document.getElementById("saveBtn").textContent = tr("保存备注", "Save Note");
+    document.getElementById("stampBtn").textContent = tr("插入当前 QPS", "Insert Live QPS");
+    document.getElementById("todoHeading").textContent = tr("检查清单", "Checklist");
+    document.getElementById("addTodoBtn").textContent = tr("添加", "Add");
+    document.getElementById("todoInput").placeholder = tr("例如：确认目标白名单已授权…", "e.g., Verify target authorization…");
+    document.getElementById("noteBox").placeholder = tr("在这里记录压测参数、观察结论或服务器节点备注…", "Write test notes, observations, or server reminders…");
+
+    let latestSnap = null;
+    let todos = [];
+
+    function updateEnvSub() {
+      const pc = latestSnap && latestSnap.pcName ? latestSnap.pcName : tr("未连接电脑", "No PC connected");
+      document.getElementById("envSub").textContent = `FlowBench v${FlowBench.appVersion} · ${pc}`;
+    }
+
+    function renderTodos() {
+      const box = document.getElementById("todoList");
+      box.innerHTML = "";
+      if (!todos.length) {
+        const div = document.createElement("div");
+        div.className = "empty";
+        div.textContent = tr("暂无待办项", "No checklist items yet");
+        box.appendChild(div);
+        return;
+      }
+      todos.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "todo-item";
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!item.done;
+        cb.addEventListener("change", async () => {
+          todos[idx].done = cb.checked;
+          await FlowBench.storage.set("todos", todos);
+          renderTodos();
+        });
+
+        const span = document.createElement("span");
+        span.className = "todo-text" + (item.done ? " done" : "");
+        span.textContent = item.text;
+
+        const del = document.createElement("button");
+        del.className = "del-btn";
+        del.textContent = "×";
+        del.addEventListener("click", async () => {
+          todos.splice(idx, 1);
+          await FlowBench.storage.set("todos", todos);
+          renderTodos();
+        });
+
+        row.appendChild(cb);
+        row.appendChild(span);
+        row.appendChild(del);
+        box.appendChild(row);
+      });
+    }
+
+    async function init() {
+      const savedNote = await FlowBench.storage.get("note", "");
+      document.getElementById("noteBox").value = typeof savedNote === "string" ? savedNote : "";
+      const savedTodos = await FlowBench.storage.get("todos", []);
+      todos = Array.isArray(savedTodos) ? savedTodos : [];
+      renderTodos();
+      updateEnvSub();
+    }
+
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      await FlowBench.storage.set("note", document.getElementById("noteBox").value);
+      FlowBench.toast(tr("备注已保存", "Note saved"));
+    });
+
+    document.getElementById("stampBtn").addEventListener("click", () => {
+      const box = document.getElementById("noteBox");
+      const now = new Date().toLocaleTimeString();
+      const qps = latestSnap && latestSnap.status && latestSnap.status.stress
+        ? Number(latestSnap.status.stress.qps || 0).toFixed(1)
+        : "0.0";
+      const cpu = latestSnap && latestSnap.status && latestSnap.status.system
+        ? Number(latestSnap.status.system.cpu_percent || 0).toFixed(1)
+        : "-";
+      const line = `[${now}] QPS=${qps}, CPU=${cpu}%`;
+      box.value = box.value ? `${box.value}\n${line}` : line;
+    });
+
+    document.getElementById("addTodoBtn").addEventListener("click", async () => {
+      const input = document.getElementById("todoInput");
+      const text = input.value.trim();
+      if (!text) return;
+      todos.unshift({ text, done: false });
+      input.value = "";
+      await FlowBench.storage.set("todos", todos);
+      renderTodos();
+    });
+
+    FlowBench.onStatus((snap) => {
+      latestSnap = snap;
+      updateEnvSub();
+    });
+    FlowBench.getStatus().then((snap) => {
+      latestSnap = snap;
+      updateEnvSub();
+    }).catch(() => {});
+
+    init();
+  </script>
+</body>
+</html>

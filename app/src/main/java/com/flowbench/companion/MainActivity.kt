@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
@@ -73,6 +74,8 @@ import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.i18n.rememberAppStrings
 import com.flowbench.companion.ui.screens.MonitorScreen
 import com.flowbench.companion.ui.screens.OverviewScreen
+import com.flowbench.companion.ui.screens.PluginHostScreen
+import com.flowbench.companion.ui.screens.PluginsScreen
 import com.flowbench.companion.ui.screens.ServersScreen
 import com.flowbench.companion.ui.screens.SettingsScreen
 import com.flowbench.companion.ui.screens.TasksScreen
@@ -84,6 +87,7 @@ import com.flowbench.companion.viewmodel.ConnectionState
 import com.flowbench.companion.viewmodel.FlowBenchViewModel
 import com.flowbench.companion.viewmodel.MainTab
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     private val viewModel: FlowBenchViewModel by viewModels()
@@ -93,10 +97,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val strings = rememberAppStrings(state.language)
+            val strings = rememberAppStrings(
+                language = state.language,
+                i18nPack = state.activeI18nPlugin?.i18nData,
+            )
 
             FlowBenchTheme(
                 themeMode = state.themeMode,
+                themeColor = state.themeColor,
                 dynamicColor = state.dynamicColor,
             ) {
                 CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -127,7 +135,7 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
     var showSwitcherSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        viewModel.messages.collect { msg ->
+        viewModel.messages.collectLatest { msg ->
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = msg,
@@ -138,7 +146,8 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
     }
 
     val showMain = !state.showWizard || state.computers.isNotEmpty()
-    val isMainVisible = !state.showWizard && !state.showSettings
+    val hasActivePlugin = state.activePlugin != null
+    val isMainVisible = !state.showWizard && !state.showSettings && !hasActivePlugin
     var frozenMainState by remember { mutableStateOf(state) }
     if (isMainVisible) {
         frozenMainState = state
@@ -253,25 +262,31 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                             selected = mainState.currentTab == MainTab.OVERVIEW,
                             onClick = { viewModel.selectTab(MainTab.OVERVIEW) },
                             icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
-                            label = { Text(s.l("概览", "Overview")) },
+                            label = { Text(s.l("概览", "Overview"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = mainState.currentTab == MainTab.TASKS,
                             onClick = { viewModel.selectTab(MainTab.TASKS) },
                             icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                            label = { Text(s.l("任务", "Tasks")) },
+                            label = { Text(s.l("任务", "Tasks"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = mainState.currentTab == MainTab.SERVERS,
                             onClick = { viewModel.selectTab(MainTab.SERVERS) },
                             icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-                            label = { Text(s.l("服务器", "Servers")) },
+                            label = { Text(s.l("服务器", "Servers"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = mainState.currentTab == MainTab.MONITOR,
                             onClick = { viewModel.selectTab(MainTab.MONITOR) },
                             icon = { Icon(Icons.Rounded.MonitorHeart, contentDescription = null) },
-                            label = { Text(s.l("监控", "Monitor")) },
+                            label = { Text(s.l("监控", "Monitor"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        )
+                        NavigationBarItem(
+                            selected = mainState.currentTab == MainTab.PLUGINS,
+                            onClick = { viewModel.selectTab(MainTab.PLUGINS) },
+                            icon = { Icon(Icons.Rounded.Extension, contentDescription = null) },
+                            label = { Text(s.l("插件", "Plugins"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 },
@@ -319,6 +334,7 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onAddComputer = viewModel::openAddComputerWizard,
                 onSetPollInterval = viewModel::setPollIntervalMs,
                 onSetThemeMode = viewModel::setThemeMode,
+                onSetThemeColor = viewModel::setThemeColor,
                 onSetDynamicColor = viewModel::setDynamicColor,
                 onSetLanguage = viewModel::setLanguage,
                 onShowDesktopWindow = viewModel::showDesktopWindow,
@@ -330,7 +346,40 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onOpenUpdateDialog = viewModel::openUpdateDialog,
                 onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                 onOpenReleasesInBrowser = viewModel::openReleaseInBrowser,
+                onDisableLanguagePack = { id -> viewModel.togglePluginEnabled(id, false) },
+                onOpenPluginsTab = { viewModel.selectTab(MainTab.PLUGINS) },
             )
+        }
+
+        val activePlugin = state.activePlugin
+        var lastOpenedPlugin by remember { mutableStateOf(activePlugin) }
+        if (activePlugin != null) {
+            lastOpenedPlugin = activePlugin
+        }
+        AnimatedVisibility(
+            visible = activePlugin != null && !state.showWizard,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1.5f),
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            ) { it },
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+            ) { it },
+        ) {
+            val runningPlugin = activePlugin ?: lastOpenedPlugin
+            if (runningPlugin != null) {
+                val hostDelegate = remember(viewModel) { viewModel.createPluginHostDelegate() }
+                PluginHostScreen(
+                    plugin = runningPlugin,
+                    pluginManager = viewModel.pluginManager,
+                    statusSnapshot = viewModel.buildSanitizedStatusSnapshot(),
+                    hostDelegate = hostDelegate,
+                    snackbarHostState = snackbarHostState,
+                    onBack = viewModel::closePlugin,
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -357,8 +406,8 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
         }
     }
 
-    // High-rate confirmation dialog (>500 QPS)
-    if (isMainVisible) {
+    // High-rate confirmation dialog (>500 QPS) — also shown when triggered by a plugin with control permission
+    if (!state.showWizard && !state.showSettings) {
         state.pendingHighRate?.let { pending ->
             HighRateConfirmDialog(
                 action = pending,
@@ -366,17 +415,17 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onConfirm = viewModel::confirmHighRateDialog,
             )
         }
+    }
 
-        // Connected PC switcher bottom sheet
-        if (showSwitcherSheet) {
-            ComputerSwitcherSheet(
-                computers = state.computers,
-                activeId = state.activeComputerId,
-                onSelect = viewModel::switchComputer,
-                onAddNew = viewModel::openAddComputerWizard,
-                onDismiss = { showSwitcherSheet = false },
-            )
-        }
+    // Connected PC switcher bottom sheet
+    if (isMainVisible && showSwitcherSheet) {
+        ComputerSwitcherSheet(
+            computers = state.computers,
+            activeId = state.activeComputerId,
+            onSelect = viewModel::switchComputer,
+            onAddNew = viewModel::openAddComputerWizard,
+            onDismiss = { showSwitcherSheet = false },
+        )
     }
 
     // GitHub Releases update dialog
@@ -546,7 +595,11 @@ private fun MainTabContent(
                 onPauseLocalStress = viewModel::pauseLocalStress,
                 onResumeLocalStress = viewModel::resumeLocalStress,
                 onStopLocalStress = viewModel::stopLocalStress,
+                onHostCollab = viewModel::hostCollabSession,
+                onStartCollabBroadcast = { viewModel.startCollabBroadcast(false) },
                 onStopCollabBroadcast = viewModel::stopCollabBroadcast,
+                onCloseCollabSession = viewModel::closeCollabSession,
+                onMessage = viewModel::emitMessage,
             )
         }
 
@@ -573,6 +626,18 @@ private fun MainTabContent(
                 onSelectSource = viewModel::setMonitorSource,
                 onSelectWindow = viewModel::setMonitorWindow,
                 onTogglePaused = viewModel::toggleMonitorPaused,
+            )
+        }
+
+        MainTab.PLUGINS -> {
+            PluginsScreen(
+                state = state,
+                onImportPluginUri = viewModel::importPluginFromUri,
+                onOpenPlugin = viewModel::openPlugin,
+                onTogglePluginEnabled = viewModel::togglePluginEnabled,
+                onRemovePlugin = viewModel::removePlugin,
+                onRefreshMarket = { viewModel.refreshPluginMarket(manual = true) },
+                onInstallMarketPlugin = viewModel::installMarketPlugin,
             )
         }
     }

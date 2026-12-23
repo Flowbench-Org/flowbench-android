@@ -3,10 +3,20 @@ package com.flowbench.companion.ui.i18n
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.flowbench.companion.data.AppLanguage
+import com.flowbench.companion.plugins.I18nPackData
 import java.util.Locale
 
-class AppStrings(val isZh: Boolean) {
-    fun l(zh: String, en: String): String = if (isZh) zh else en
+class AppStrings(
+    val isZh: Boolean,
+    val i18nPack: I18nPackData? = null,
+) {
+    fun l(zh: String, en: String): String {
+        val pack = i18nPack
+        if (pack != null && !pack.isEmpty) {
+            return pack.translate(zh = zh, en = en, baseIsZh = isZh)
+        }
+        return if (isZh) zh else en
+    }
 
     fun hostKindLabel(kind: String): String = when (kind.lowercase()) {
         "tailscale" -> "Tailscale"
@@ -22,6 +32,7 @@ class AppStrings(val isZh: Boolean) {
         "paused" -> l("已暂停", "Paused")
         "stopping" -> l("正在停止", "Stopping")
         "completed" -> l("已完成", "Completed")
+        "waiting" -> l("等待中", "Waiting")
         "ready" -> l("就绪", "Ready")
         "error" -> l("错误", "Error")
         "offline" -> l("离线", "Offline")
@@ -54,19 +65,287 @@ class AppStrings(val isZh: Boolean) {
         "no_agents_selected" -> l("请先选择至少一台服务器节点", "Select at least one server agent first.")
         "incompatible_agents" -> l("所选服务器节点均不支持当前测试配置", "None of the selected server agents can run this job configuration.")
         "collab_not_hosting" -> l("当前电脑未处于协同测试主控模式", "This PC is not currently hosting a collaborative session.")
+        "collab_no_nodes" -> l("暂无在线协同节点，请等待至少 1 个节点加入后再广播开始", "No online collab nodes yet; wait for at least 1 node to join first.")
+        "collab_host_failed" -> l("无法开启协同主机端口，请检查端口是否被占用", "Failed to start collaborative host; check whether the port is in use.")
         "pause_not_supported" -> l("该服务器节点的引擎版本较旧，不支持暂停；请重新生成并更新节点包", "This server node's engine binary is outdated and does not support pause; regenerate and redeploy the node bundle.")
         else -> code
+    }
+
+    fun localizeCollabRelayAddr(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val hostPart = Regex("""\(([^)]+)\)""").find(trimmed)?.groupValues?.getOrNull(1).orEmpty()
+        return when {
+            trimmed.startsWith("公共 MQTT 中继") || trimmed.startsWith("Public MQTT relay", ignoreCase = true) -> {
+                val base = l("公共 MQTT 中继", "Public MQTT relay")
+                if (hostPart.isNotEmpty()) "$base ($hostPart)" else base
+            }
+
+            else -> trimmed
+        }
+    }
+
+    private fun localizeCollabErrDetail(raw: String): String = when (raw.trim()) {
+        "房间已满", "Room full" -> l("房间已满", "Room full")
+        "邀请码已过期", "Invite code expired" -> l("邀请码已过期", "Invite code expired")
+        "邀请码无效", "Invalid invite code" -> l("邀请码无效", "Invalid invite code")
+        "邀请码无效或房间已满", "Invalid code or room full" -> l("邀请码无效或房间已满", "Invalid code or room full")
+        "加入失败", "Join failed" -> l("加入失败", "Join failed")
+        else -> raw
+    }
+
+    /**
+     * Localizes collaborative session log entries emitted by Desktop FlowBench regardless of
+     * whether Desktop is running in Chinese or English.
+     */
+    fun localizeCollabLogLine(rawLine: String): String {
+        val tsMatch = COLLAB_LOG_TS_REGEX.matchEntire(rawLine)
+        val prefix = tsMatch?.groupValues?.getOrNull(1).orEmpty()
+        val body = (tsMatch?.groupValues?.getOrNull(2) ?: rawLine).trim()
+        if (body.isEmpty()) return rawLine
+
+        val translated = translateCollabLogBody(body)
+        return if (prefix.isNotEmpty()) "$prefix$translated" else translated
+    }
+
+    private fun translateCollabLogBody(body: String): String {
+        // Exact static messages
+        when (body) {
+            "已生成邀请码（局域网直连模式）", "Invite generated (LAN direct mode)" ->
+                return l("已生成邀请码（局域网直连模式）", "Invite generated (LAN direct mode)")
+            "正在连接公共中继服务器...", "Connecting to public relay server..." ->
+                return l("正在连接公共中继服务器...", "Connecting to public relay server...")
+            "与中继服务器断开连接", "Disconnected from relay server" ->
+                return l("与中继服务器断开连接", "Disconnected from relay server")
+            "连接中继服务器超时，请检查网络后重试", "Relay connection timed out; check your network and retry" ->
+                return l("连接中继服务器超时，请检查网络后重试", "Relay connection timed out; check your network and retry")
+            "已广播停止", "Stop broadcast" ->
+                return l("已广播停止", "Stop broadcast")
+            "手机端已广播停止", "Stop broadcast from mobile" ->
+                return l("手机端已广播停止", "Stop broadcast from mobile")
+            "手机端已关闭协同房间", "Collab room closed from mobile" ->
+                return l("手机端已关闭协同房间", "Collab room closed from mobile")
+            "正在连接...", "Connecting..." ->
+                return l("正在连接...", "Connecting...")
+            "已加入（公共中继模式）", "Joined (public relay mode)" ->
+                return l("已加入（公共中继模式）", "Joined (public relay mode)")
+            "已退出", "Left" ->
+                return l("已退出", "Left")
+            "收到主控指令，开始压测", "Received host command; starting" ->
+                return l("收到主控指令，开始压测", "Received host command; starting")
+            "收到主控指令，停止压测", "Received host command; stopping" ->
+                return l("收到主控指令，停止压测", "Received host command; stopping")
+            "主控已关闭房间", "Host closed the room" ->
+                return l("主控已关闭房间", "Host closed the room")
+            "与主控断开连接", "Disconnected from host" ->
+                return l("与主控断开连接", "Disconnected from host")
+            "压测引擎拒绝了远程启动请求", "The stress engine rejected the remote start request" ->
+                return l("压测引擎拒绝了远程启动请求", "The stress engine rejected the remote start request")
+            "错误：缺少 paho-mqtt 库，请运行 pip install paho-mqtt", "Error: paho-mqtt missing, run: pip install paho-mqtt" ->
+                return l("错误：缺少 paho-mqtt 库，请运行 pip install paho-mqtt", "Error: paho-mqtt missing, run: pip install paho-mqtt")
+            "连接模式已切换为中继，正在按新模式自动重新生成邀请码…", "Connection mode switched to relay; regenerating invite automatically..." ->
+                return l("连接模式已切换为中继，正在按新模式自动重新生成邀请码…", "Connection mode switched to relay; regenerating invite automatically...")
+            "连接模式已切换为直连，正在按新模式自动重新生成邀请码…", "Connection mode switched to direct; regenerating invite automatically..." ->
+                return l("连接模式已切换为直连，正在按新模式自动重新生成邀请码…", "Connection mode switched to direct; regenerating invite automatically...")
+        }
+
+        // Parameterized patterns (both ZH and EN sources supported)
+        COLLAB_INVITE_RELAY_ZH.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            val relay = localizeCollabRelayAddr(m.groupValues[2])
+            return l("已生成邀请码 $code（中继模式，通过 $relay 中转）", "Invite generated: $code (relay via $relay)")
+        }
+        COLLAB_INVITE_RELAY_EN.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            val relay = localizeCollabRelayAddr(m.groupValues[2])
+            return l("已生成邀请码 $code（中继模式，通过 $relay 中转）", "Invite generated: $code (relay via $relay)")
+        }
+
+        COLLAB_RELAY_READY_ZH.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            val relay = localizeCollabRelayAddr(m.groupValues[2])
+            return l("中继模式已就绪，邀请码 $code（通过 $relay）", "Relay ready, invite code $code (via $relay)")
+        }
+        COLLAB_RELAY_READY_EN.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            val relay = localizeCollabRelayAddr(m.groupValues[2])
+            return l("中继模式已就绪，邀请码 $code（通过 $relay）", "Relay ready, invite code $code (via $relay)")
+        }
+
+        COLLAB_NODE_JOINED_ZH.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已加入", "Node $name joined")
+        }
+        COLLAB_NODE_JOINED_EN.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已加入", "Node $name joined")
+        }
+
+        COLLAB_NODE_LEFT_ZH.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已退出", "Node $name left")
+        }
+        COLLAB_NODE_LEFT_EN.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已退出", "Node $name left")
+        }
+
+        COLLAB_NODE_DISCONNECTED_ZH.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已断开", "Node $name disconnected")
+        }
+        COLLAB_NODE_DISCONNECTED_EN.matchEntire(body)?.let { m ->
+            val name = m.groupValues[1]
+            return l("节点 $name 已断开", "Node $name disconnected")
+        }
+
+        COLLAB_MOBILE_START_ZH.matchEntire(body)?.let { m ->
+            val target = m.groupValues[1]
+            return l("手机端已广播开始: $target", "Start broadcast from mobile: $target")
+        }
+        COLLAB_MOBILE_START_EN.matchEntire(body)?.let { m ->
+            val target = m.groupValues[1]
+            return l("手机端已广播开始: $target", "Start broadcast from mobile: $target")
+        }
+
+        COLLAB_START_ZH.matchEntire(body)?.let { m ->
+            val target = m.groupValues[1]
+            return l("已广播开始: $target", "Start broadcast: $target")
+        }
+        COLLAB_START_EN.matchEntire(body)?.let { m ->
+            val target = m.groupValues[1]
+            return l("已广播开始: $target", "Start broadcast: $target")
+        }
+
+        COLLAB_NODE_FINISHED_ZH.matchEntire(body)?.let { m ->
+            val (name, total, ok, fail, tx) = m.destructured
+            return l(
+                "节点 $name 压测完成：总请求 $total  成功 $ok  失败 $fail  发送 $tx",
+                "Node $name finished: total $total  success $ok  failed $fail  sent $tx",
+            )
+        }
+        COLLAB_NODE_FINISHED_EN.matchEntire(body)?.let { m ->
+            val (name, total, ok, fail, tx) = m.destructured
+            return l(
+                "节点 $name 压测完成：总请求 $total  成功 $ok  失败 $fail  发送 $tx",
+                "Node $name finished: total $total  success $ok  failed $fail  sent $tx",
+            )
+        }
+
+        COLLAB_LOCAL_FINISHED_ZH.matchEntire(body)?.let { m ->
+            val (total, ok, fail, tx) = m.destructured
+            return l(
+                "压测完成：总请求 $total  成功 $ok  失败 $fail  发送 $tx",
+                "Test completed: total $total  success $ok  failed $fail  sent $tx",
+            )
+        }
+        COLLAB_LOCAL_FINISHED_EN.matchEntire(body)?.let { m ->
+            val (total, ok, fail, tx) = m.destructured
+            return l(
+                "压测完成：总请求 $total  成功 $ok  失败 $fail  发送 $tx",
+                "Test completed: total $total  success $ok  failed $fail  sent $tx",
+            )
+        }
+
+        COLLAB_JOINED_CODE_ZH.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            return l("已加入，邀请码 $code", "Joined with code $code")
+        }
+        COLLAB_JOINED_CODE_EN.matchEntire(body)?.let { m ->
+            val code = m.groupValues[1]
+            return l("已加入，邀请码 $code", "Joined with code $code")
+        }
+
+        COLLAB_RELAY_FAIL_ZH.matchEntire(body)?.let { m ->
+            return l("中继连接失败: ${m.groupValues[1]}", "Relay connection failed: ${m.groupValues[1]}")
+        }
+        COLLAB_RELAY_FAIL_EN.matchEntire(body)?.let { m ->
+            return l("中继连接失败: ${m.groupValues[1]}", "Relay connection failed: ${m.groupValues[1]}")
+        }
+
+        COLLAB_LISTEN_FAIL_ZH.matchEntire(body)?.let { m ->
+            return l("监听失败: ${m.groupValues[1]}", "Listen failed: ${m.groupValues[1]}")
+        }
+        COLLAB_LISTEN_FAIL_EN.matchEntire(body)?.let { m ->
+            return l("监听失败: ${m.groupValues[1]}", "Listen failed: ${m.groupValues[1]}")
+        }
+
+        COLLAB_JOIN_FAIL_ZH.matchEntire(body)?.let { m ->
+            val detail = localizeCollabErrDetail(m.groupValues[1])
+            return l("加入失败: $detail", "Join failed: $detail")
+        }
+        COLLAB_JOIN_FAIL_EN.matchEntire(body)?.let { m ->
+            val detail = localizeCollabErrDetail(m.groupValues[1])
+            return l("加入失败: $detail", "Join failed: $detail")
+        }
+
+        COLLAB_REJECTED_ZH.matchEntire(body)?.let { m ->
+            val detail = localizeCollabErrDetail(m.groupValues[1])
+            return l("连接被拒绝: $detail", "Connection rejected: $detail")
+        }
+        COLLAB_REJECTED_EN.matchEntire(body)?.let { m ->
+            val detail = localizeCollabErrDetail(m.groupValues[1])
+            return l("连接被拒绝: $detail", "Connection rejected: $detail")
+        }
+
+        COLLAB_INVALID_CFG_ZH.matchEntire(body)?.let { m ->
+            return l("已拒绝无效的主控配置：${m.groupValues[1]}", "Rejected invalid host configuration: ${m.groupValues[1]}")
+        }
+        COLLAB_INVALID_CFG_EN.matchEntire(body)?.let { m ->
+            return l("已拒绝无效的主控配置：${m.groupValues[1]}", "Rejected invalid host configuration: ${m.groupValues[1]}")
+        }
+
+        return body
+    }
+
+    companion object {
+        private val COLLAB_LOG_TS_REGEX = Regex("""^(\[\d{2}:\d{2}:\d{2}\]\s*)(.*)$""")
+        private val COLLAB_INVITE_RELAY_ZH = Regex("""^已生成邀请码\s+(\S+)（中继模式，通过\s+(.+?)\s+中转）$""")
+        private val COLLAB_INVITE_RELAY_EN = Regex("""^Invite generated:\s+(\S+)\s+\(relay via\s+(.+)\)$""")
+        private val COLLAB_RELAY_READY_ZH = Regex("""^中继模式已就绪，邀请码\s+(\S+)（通过\s+(.+)）$""")
+        private val COLLAB_RELAY_READY_EN = Regex("""^Relay ready,\s+invite code\s+(\S+)\s+\(via\s+(.+)\)$""")
+        private val COLLAB_NODE_JOINED_ZH = Regex("""^节点\s+(.+?)\s+已加入$""")
+        private val COLLAB_NODE_JOINED_EN = Regex("""^Node\s+(.+?)\s+joined$""")
+        private val COLLAB_NODE_LEFT_ZH = Regex("""^节点\s+(.+?)\s+已退出$""")
+        private val COLLAB_NODE_LEFT_EN = Regex("""^Node\s+(.+?)\s+left$""")
+        private val COLLAB_NODE_DISCONNECTED_ZH = Regex("""^节点\s+(.+?)\s+已断开$""")
+        private val COLLAB_NODE_DISCONNECTED_EN = Regex("""^Node\s+(.+?)\s+disconnected$""")
+        private val COLLAB_MOBILE_START_ZH = Regex("""^手机端已广播开始[:：]\s*(.+)$""")
+        private val COLLAB_MOBILE_START_EN = Regex("""^Start broadcast from mobile[:：]\s*(.+)$""")
+        private val COLLAB_START_ZH = Regex("""^已广播开始[:：]\s*(.+)$""")
+        private val COLLAB_START_EN = Regex("""^Start broadcast[:：]\s*(.+)$""")
+        private val COLLAB_NODE_FINISHED_ZH = Regex("""^节点\s+(.+?)\s+压测完成：总请求\s+(\S+)\s+成功\s+(\S+)\s+失败\s+(\S+)\s+发送\s+(.+)$""")
+        private val COLLAB_NODE_FINISHED_EN = Regex("""^Node\s+(.+?)\s+finished:\s+total\s+(\S+)\s+success\s+(\S+)\s+failed\s+(\S+)\s+sent\s+(.+)$""")
+        private val COLLAB_LOCAL_FINISHED_ZH = Regex("""^压测完成：总请求\s+(\S+)\s+成功\s+(\S+)\s+失败\s+(\S+)\s+发送\s+(.+)$""")
+        private val COLLAB_LOCAL_FINISHED_EN = Regex("""^Test completed:\s+total\s+(\S+)\s+success\s+(\S+)\s+failed\s+(\S+)\s+sent\s+(.+)$""")
+        private val COLLAB_JOINED_CODE_ZH = Regex("""^已加入，邀请码\s+(\S+)$""")
+        private val COLLAB_JOINED_CODE_EN = Regex("""^Joined with code\s+(\S+)$""")
+        private val COLLAB_RELAY_FAIL_ZH = Regex("""^中继连接失败[:：]\s*(.+)$""")
+        private val COLLAB_RELAY_FAIL_EN = Regex("""^Relay connection failed[:：]\s*(.+)$""")
+        private val COLLAB_LISTEN_FAIL_ZH = Regex("""^监听失败[:：]\s*(.+)$""")
+        private val COLLAB_LISTEN_FAIL_EN = Regex("""^Listen failed[:：]\s*(.+)$""")
+        private val COLLAB_JOIN_FAIL_ZH = Regex("""^加入失败[:：]\s*(.+)$""")
+        private val COLLAB_JOIN_FAIL_EN = Regex("""^Join failed[:：]\s*(.+)$""")
+        private val COLLAB_REJECTED_ZH = Regex("""^连接被拒绝[:：]\s*(.+)$""")
+        private val COLLAB_REJECTED_EN = Regex("""^Connection rejected[:：]\s*(.+)$""")
+        private val COLLAB_INVALID_CFG_ZH = Regex("""^已拒绝无效的主控配置[:：]\s*(.+)$""")
+        private val COLLAB_INVALID_CFG_EN = Regex("""^Rejected invalid host configuration[:：]\s*(.+)$""")
     }
 }
 
 val LocalAppStrings = staticCompositionLocalOf { AppStrings(isZh = true) }
 
 @Composable
-fun rememberAppStrings(language: AppLanguage): AppStrings {
+fun rememberAppStrings(
+    language: AppLanguage,
+    i18nPack: I18nPackData? = null,
+): AppStrings {
     val isZh = when (language) {
         AppLanguage.ZH -> true
         AppLanguage.EN -> false
         AppLanguage.AUTO -> Locale.getDefault().language.lowercase().startsWith("zh")
     }
-    return AppStrings(isZh = isZh)
+    return androidx.compose.runtime.remember(isZh, i18nPack) {
+        AppStrings(isZh = isZh, i18nPack = i18nPack)
+    }
 }

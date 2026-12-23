@@ -3,6 +3,7 @@ package com.flowbench.companion.ui.theme
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -14,12 +15,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.flowbench.companion.data.ThemeColor
 import com.flowbench.companion.data.ThemeMode
 
 private val FlowBenchLightScheme = lightColorScheme(
@@ -86,7 +89,64 @@ private val FlowBenchDarkScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD6),
 )
 
+private class ThemePalette(val light: ColorScheme, val dark: ColorScheme)
+
+private fun accentPalette(
+    lightAccent: Color,
+    lightContainer: Color,
+    darkAccent: Color,
+    darkContainer: Color,
+    ink: Color,
+): ThemePalette {
+    fun ColorScheme.tinted(
+        accent: Color,
+        onAccent: Color,
+        container: Color,
+        onContainer: Color,
+        inverse: Color,
+    ) = copy(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = container,
+        onPrimaryContainer = onContainer,
+        inversePrimary = inverse,
+        surfaceTint = accent,
+        secondary = lerp(accent, onSurfaceVariant, 0.55f),
+        onSecondary = onAccent,
+        secondaryContainer = lerp(container, surfaceVariant, 0.55f),
+        onSecondaryContainer = onSurface,
+    )
+    return ThemePalette(
+        light = FlowBenchLightScheme.tinted(lightAccent, Color.White, lightContainer, ink, darkAccent),
+        dark = FlowBenchDarkScheme.tinted(darkAccent, ink, darkContainer, lightContainer, lightAccent),
+    )
+}
+
+private val palettes = mapOf(
+    ThemeColor.BLUE to ThemePalette(FlowBenchLightScheme, FlowBenchDarkScheme),
+    ThemeColor.TEAL to accentPalette(
+        Color(0xFF006B60), Color(0xFF9FF2E1), Color(0xFF7AD7C6), Color(0xFF005047), Color(0xFF00201C),
+    ),
+    ThemeColor.PURPLE to accentPalette(
+        Color(0xFF7143A5), Color(0xFFEEDBFF), Color(0xFFD8B9FF), Color(0xFF592B8B), Color(0xFF290050),
+    ),
+    ThemeColor.ROSE to accentPalette(
+        Color(0xFFA03264), Color(0xFFFFD9E4), Color(0xFFFFB0CC), Color(0xFF81194C), Color(0xFF3E001F),
+    ),
+    ThemeColor.ORANGE to accentPalette(
+        Color(0xFFA34400), Color(0xFFFFDBCA), Color(0xFFFFB68E), Color(0xFF793100), Color(0xFF341100),
+    ),
+)
+
+internal fun ThemeColor.scheme(dark: Boolean): ColorScheme {
+    val palette = palettes.getValue(this)
+    return if (dark) palette.dark else palette.light
+}
+
 data class SemanticColors(
+    val info: Color,
+    val infoContainer: Color,
+    val onInfoContainer: Color,
     val success: Color,
     val successContainer: Color,
     val onSuccessContainer: Color,
@@ -103,6 +163,9 @@ data class SemanticColors(
 )
 
 private val LightSemanticColors = SemanticColors(
+    info = Color(0xFF0B57D0),
+    infoContainer = Color(0xFFE8F0FE),
+    onInfoContainer = Color(0xFF0B57D0),
     success = Color(0xFF137333),
     successContainer = Color(0xFFE6F4EA),
     onSuccessContainer = Color(0xFF0D5224),
@@ -119,6 +182,9 @@ private val LightSemanticColors = SemanticColors(
 )
 
 private val DarkSemanticColors = SemanticColors(
+    info = Color(0xFF8AB4F8),
+    infoContainer = Color(0xFF172B4D),
+    onInfoContainer = Color(0xFFA8C7FA),
     success = Color(0xFF81C995),
     successContainer = Color(0xFF14351F),
     onSuccessContainer = Color(0xFFA8E6BA),
@@ -163,6 +229,7 @@ private val FlowBenchTypography = Typography(
 @Composable
 fun FlowBenchTheme(
     themeMode: ThemeMode,
+    themeColor: ThemeColor,
     dynamicColor: Boolean,
     content: @Composable () -> Unit,
 ) {
@@ -176,8 +243,7 @@ fun FlowBenchTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> FlowBenchDarkScheme
-        else -> FlowBenchLightScheme
+        else -> themeColor.scheme(darkTheme)
     }
     val semantic = if (darkTheme) DarkSemanticColors else LightSemanticColors
     val view = LocalView.current
