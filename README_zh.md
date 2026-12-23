@@ -84,7 +84,9 @@
 
 ## 安装与配对（普通用户）
 
-1. 前往 [**Releases**](https://github.com/Flowbench-Org/flowbench-android/releases/latest) 页面下载最新的 `FlowBench-Android-v*.apk`。
+> **FlowBench Android 暂未上架 F-Droid 官方仓库。** 根据 [F-Droid 收录政策](https://f-droid.org/en/docs/Inclusion_Policy/)，除特定例外外，应用通常需在公开环境下活跃开发至少 6 个月。GitHub Releases 中的 `-fdroid.apk` 由项目自行构建和签名，需手动更新。
+
+1. 前往 [**GitHub Releases**](https://github.com/Flowbench-Org/flowbench-android/releases/latest) 下载最新的 `FlowBench-Android-v<版本号>.apk`（不带 `-fdroid` 后缀，支持应用内更新）。
 2. 在安卓手机上安装（需要 **Android 8.0 / API 26 及以上**，首次安装请允许安装未知来源应用）。
 3. 与 **FlowBench 桌面端** 配对：
    - 打开 Windows 电脑上的 **FlowBench**，点击左侧导航栏的 **手机互联（Mobile Companion）**。
@@ -110,7 +112,7 @@
 项目提供两个分发渠道（共享包名 `com.flowbench.companion`，并已关闭 `dependenciesInfo` 以满足 F-Droid 及可复现构建要求）：
 
 - **`github`** *（默认）*：包含 GitHub Releases 检查更新、SHA-256 校验下载安装器与 `REQUEST_INSTALL_PACKAGES` 权限。
-- **`fdroid`**：移除应用内自更新逻辑与 `REQUEST_INSTALL_PACKAGES` 权限，完全交由 F-Droid 客户端管理更新。
+- **`fdroid`**：不含应用内自更新功能和 `REQUEST_INSTALL_PACKAGES` 权限。目前请从 GitHub Releases 手动下载更新。
 
 ```powershell
 # 运行单元测试并构建 Debug APK（github 渠道）

@@ -84,7 +84,9 @@
 
 ## Install (End Users)
 
-1. Open the [**Releases**](https://github.com/Flowbench-Org/flowbench-android/releases/latest) page and download the latest `FlowBench-Android-v*.apk`.
+> **FlowBench Android is not yet listed in the official F-Droid repository.** With some exceptions, [F-Droid’s inclusion policy](https://f-droid.org/en/docs/Inclusion_Policy/) calls for at least six months of active public development. The project builds and signs the `-fdroid.apk` on GitHub Releases. This build requires manual updates.
+
+1. Download the latest `FlowBench-Android-v<version>.apk` from [**GitHub Releases**](https://github.com/Flowbench-Org/flowbench-android/releases/latest). Choose the file without the `-fdroid` suffix for in-app updates.
 2. Install the APK on your Android device (**Android 8.0 / API 26 or higher**; allow installing from unknown sources if prompted).
 3. Pair with **FlowBench Desktop**:
    - Open **FlowBench** on your Windows PC and go to **Mobile Companion (手机互联)** in the sidebar.
@@ -110,7 +112,7 @@ Requirements: **JDK 17** and **Android SDK** (`compileSdk 35`, `minSdk 26`).
 Two distribution flavors share the same application ID (`com.flowbench.companion`) and disable Google's `DependencyInfoBlock` (`dependenciesInfo.includeInApk = false`) for F-Droid & reproducible builds:
 
 - **`github`** *(default)*: Includes GitHub Releases update checking, SHA-256-verified in-app APK downloader, and `REQUEST_INSTALL_PACKAGES`.
-- **`fdroid`**: Omits the self-updater and `REQUEST_INSTALL_PACKAGES` permission so updates are managed cleanly by F-Droid.
+- **`fdroid`**: Omits the self-updater and the `REQUEST_INSTALL_PACKAGES` permission. For now, download updates manually from GitHub Releases.
 
 ```powershell
 # Run unit tests and build debug APK (github flavor)
