@@ -31,7 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -77,6 +80,7 @@ import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
+import com.flowbench.companion.viewmodel.ConnectionState
 import com.flowbench.companion.viewmodel.PendingHighRateAction
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -619,6 +623,79 @@ fun <T> ExpressiveSegmentedRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun PcConnectionBanner(
+    connectionState: ConnectionState,
+    onRetryConnect: () -> Unit,
+    onRepairQr: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val sem = LocalSemanticColors.current
+    when (connectionState) {
+        ConnectionState.REVOKED -> {
+            SectionCard(containerColor = sem.dangerContainer) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.l("设备配对已失效", "Device Pairing Revoked"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = sem.onDangerContainer,
+                    )
+                    Text(
+                        text = s.l(
+                            "电脑端已移除本机授权。请打开电脑端 FlowBench「手机互联」重新扫码配对。",
+                            "This device was removed on the PC. Open FlowBench Desktop → Mobile Companion and scan again.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = sem.onDangerContainer,
+                    )
+                    Button(onClick = onRepairQr) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.l("重新扫码配对", "Scan QR to Re-pair"))
+                    }
+                }
+            }
+        }
+
+        ConnectionState.OFFLINE -> {
+            SectionCard(containerColor = sem.warningContainer) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = sem.onWarningContainer,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = s.pcNotConnectedShort(),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = sem.onWarningContainer,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = s.pcNotConnectedBannerBody(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = sem.onWarningContainer,
+                        )
+                    }
+                    TextButton(onClick = onRetryConnect) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = s.l("重试连接", "Retry connection"),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        ConnectionState.CONNECTING, ConnectionState.ONLINE -> Unit
     }
 }
 

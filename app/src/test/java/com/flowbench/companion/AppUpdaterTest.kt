@@ -1,7 +1,9 @@
 package com.flowbench.companion
 
 import com.flowbench.companion.data.AppUpdater
+import com.flowbench.companion.data.GITEE_RELEASES_URL
 import com.flowbench.companion.data.GitHubAssetDto
+import com.flowbench.companion.data.NoPublishedReleaseException
 import com.flowbench.companion.data.UpdateDownloadProgress
 import com.flowbench.companion.data.UpdateVerificationException
 import com.flowbench.companion.data.cleanupOldUpdates
@@ -249,6 +251,93 @@ class AppUpdaterTest {
         assertFalse(sameApk.exists())
         assertFalse(partFile.exists())
         assertTrue(newerApk.exists())
+    }
+
+    @Test
+    fun giteeMirror_checksPublishedReleaseAndValidatesGiteeUrls() = runTest {
+        assertTrue(
+            isTrustedDownloadUrl(
+                "https://gitee.com/flowbench-org/flowbench-android/releases/download/v1.0.4/FlowBench-Android-v1.0.4.apk",
+                allowGitee = true,
+            )
+        )
+        assertFalse(
+            isTrustedDownloadUrl(
+                "https://gitee.com/flowbench-org/flowbench-android/releases/download/v1.0.4/FlowBench-Android-v1.0.4.apk",
+                allowGitee = false,
+            )
+        )
+        assertFalse(
+            isTrustedDownloadUrl(
+                "https://gitee.com/someone-else/flowbench-android/releases/download/v1.0.4/FlowBench-Android-v1.0.4.apk",
+                allowGitee = true,
+            )
+        )
+        assertFalse(
+            isTrustedDownloadUrl(
+                "http://gitee.com/flowbench-org/flowbench-android/releases/download/v1.0.4/FlowBench-Android-v1.0.4.apk",
+                allowGitee = true,
+            )
+        )
+
+        val apkBytes = "FAKE-GITEE-APK-v1.0.5".repeat(200).toByteArray()
+        val expectedHash = sha256Hex(apkBytes)
+        val dlUrl = server.url("/gitee/download/FlowBench-Android-v1.0.5.apk").toString()
+        var githubHits = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/github/latest" -> {
+                        githubHits++
+                        MockResponse().setResponseCode(500)
+                    }
+                    "/gitee/latest" -> MockResponse().setBody(
+                        """{
+                            "tag_name":"v1.0.5",
+                            "name":"FlowBench Android v1.0.5",
+                            "body":"Mirror release notes",
+                            "assets":[
+                                {"name":"FlowBench-Android-v1.0.5.apk","browser_download_url":"$dlUrl","size":${apkBytes.size},"digest":"sha256:$expectedHash"}
+                            ]
+                        }"""
+                    )
+                    "/gitee/download/FlowBench-Android-v1.0.5.apk" -> MockResponse().setBody(Buffer().write(apkBytes))
+                    "/gitee/missing" -> MockResponse().setResponseCode(404).setBody("""{"message":"404 Not Found"}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val updater = AppUpdater(
+            apiUrl = server.url("/github/latest").toString(),
+            latestPageUrl = server.url("/github/page").toString(),
+            giteeApiUrl = server.url("/gitee/latest").toString(),
+            allowHttpForTests = true,
+        )
+        val info = updater.checkLatestRelease(useChinaMirror = true)
+        assertEquals(0, githubHits)
+        assertTrue(info.fromChinaMirror)
+        assertEquals("v1.0.5", info.tagName)
+        assertEquals("$GITEE_RELEASES_URL/tag/v1.0.5", info.htmlUrl)
+        assertNotNull(info.asset)
+        val downloaded = updater.downloadApk(info, tempDir)
+        assertEquals(expectedHash, computeFileSha256(downloaded))
+
+        // 404 on Gitee releases/latest must fail with NoPublishedReleaseException (no Git tag fallback)
+        val missingUpdater = AppUpdater(
+            apiUrl = server.url("/github/latest").toString(),
+            latestPageUrl = server.url("/github/page").toString(),
+            giteeApiUrl = server.url("/gitee/missing").toString(),
+            allowHttpForTests = true,
+        )
+        var noReleaseErr: NoPublishedReleaseException? = null
+        try {
+            missingUpdater.checkLatestRelease(useChinaMirror = true)
+        } catch (exc: NoPublishedReleaseException) {
+            noReleaseErr = exc
+        }
+        assertNotNull(noReleaseErr)
+        assertEquals(0, githubHits)
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

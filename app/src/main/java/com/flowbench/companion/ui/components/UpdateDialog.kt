@@ -163,7 +163,11 @@ fun UpdateDialog(
                                 )
                             } else {
                                 Text(
-                                    text = s.l("请通过浏览器打开 GitHub Releases 下载安装包", "Download the APK from GitHub Releases in your browser"),
+                                    text = if (release.fromChinaMirror) {
+                                        s.l("请通过浏览器打开 Gitee Releases 下载安装包", "Download the APK from Gitee Releases in your browser")
+                                    } else {
+                                        s.l("请通过浏览器打开 GitHub Releases 下载安装包", "Download the APK from GitHub Releases in your browser")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

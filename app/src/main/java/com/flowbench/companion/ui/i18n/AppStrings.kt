@@ -18,6 +18,18 @@ class AppStrings(
         return if (isZh) zh else en
     }
 
+    fun pcNotConnectedShort(): String = l("未连接到电脑", "Not connected to PC")
+
+    fun pcNotConnectedMessage(): String = l(
+        "未连接到电脑，请检查电脑端 FlowBench 是否运行及网络连接",
+        "Not connected to PC. Check that FlowBench is running on your PC and your network connection.",
+    )
+
+    fun pcNotConnectedBannerBody(): String = l(
+        "请确认电脑端 FlowBench 正在运行，且手机与电脑处于同一局域网或 Tailscale 网络。",
+        "Make sure FlowBench is running on your PC and both devices share the same LAN or Tailscale network.",
+    )
+
     fun hostKindLabel(kind: String): String = when (kind.lowercase()) {
         "tailscale" -> "Tailscale"
         "vpn" -> l("虚拟组网", "Virtual LAN")
@@ -68,6 +80,7 @@ class AppStrings(
         "collab_no_nodes" -> l("暂无在线协同节点，请等待至少 1 个节点加入后再广播开始", "No online collab nodes yet; wait for at least 1 node to join first.")
         "collab_host_failed" -> l("无法开启协同主机端口，请检查端口是否被占用", "Failed to start collaborative host; check whether the port is in use.")
         "pause_not_supported" -> l("该服务器节点的引擎版本较旧，不支持暂停；请重新生成并更新节点包", "This server node's engine binary is outdated and does not support pause; regenerate and redeploy the node bundle.")
+        "not_connected", "pc_offline" -> pcNotConnectedMessage()
         else -> code
     }
 

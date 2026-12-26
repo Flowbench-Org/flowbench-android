@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "updated": "2026-12-21",
+  "updated": "2026-12-26",
   "plugins": [
     {
       "id": "hello_plugin",
@@ -87,7 +87,7 @@
         "zh": "繁體中文語言包",
         "en": "Traditional Chinese Language Pack"
       },
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "FlowBench",
       "description": {
         "zh": "將 FlowBench 安卓版介面即時轉換為繁體中文（啟用即生效，停用即恢復）。",
@@ -95,9 +95,9 @@
       },
       "category": "i18n",
       "icon": "language",
-      "date": "2026-12-21",
+      "date": "2026-12-26",
       "file": "zh_tw.json",
-      "sha256": "d0eb5b0568f1d01fbb94246221100414c6e36e880596213b3acc0b915c770b5c",
+      "sha256": "946db205437eb9ee7988d87a8a631d7a882344085ca458869b1caa0edb3702b0",
       "min_app": "1.0.3",
       "homepage": "https://github.com/Flowbench-Org/flowbench-android",
       "permissions": [],
@@ -111,7 +111,7 @@
         "zh": "日语语言包 (日本語)",
         "en": "Japanese Language Pack"
       },
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "FlowBench",
       "description": {
         "zh": "将 FlowBench 安卓版界面、提示与对话框即时转换为日语；启用即生效，停用即恢复。",
@@ -119,9 +119,9 @@
       },
       "category": "i18n",
       "icon": "language",
-      "date": "2026-12-21",
+      "date": "2026-12-26",
       "file": "japanese.json",
-      "sha256": "524acc53b80367f1bf8b89f9755ba62a6761b46fde9d8a5e5451c90b5d14646b",
+      "sha256": "2addcde5e20302e796a00ed5427dc07385d946113d9cea012ed57b7078375ba7",
       "min_app": "1.0.3",
       "homepage": "https://github.com/Flowbench-Org/flowbench-android",
       "permissions": [],
@@ -135,7 +135,7 @@
         "zh": "俄语语言包 (Русский)",
         "en": "Russian Language Pack"
       },
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "FlowBench",
       "description": {
         "zh": "将 FlowBench 安卓版界面、提示与对话框即时转换为俄语；启用即生效，停用即恢复。",
@@ -143,9 +143,9 @@
       },
       "category": "i18n",
       "icon": "language",
-      "date": "2026-12-21",
+      "date": "2026-12-26",
       "file": "russian.json",
-      "sha256": "ca4b482896621afa61432faa09757116d1b6887621dff80623bf5033b3c1f4de",
+      "sha256": "ac581980e9fa0f056189cc401f2ee94ecb72a79920a0df79e4f8817e55d8fb7b",
       "min_app": "1.0.3",
       "homepage": "https://github.com/Flowbench-Org/flowbench-android",
       "permissions": [],

@@ -3,6 +3,8 @@ package com.flowbench.companion.plugins
 import android.content.Context
 import com.flowbench.companion.data.CompanionJson
 import com.flowbench.companion.data.GITHUB_REPO
+import com.flowbench.companion.data.GITEE_REPO
+import com.flowbench.companion.data.GITEE_REPO_URL
 import com.flowbench.companion.data.isNewerVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +29,13 @@ const val PLUGIN_MARKET_CDN_BASE =
     "https://cdn.jsdelivr.net/gh/$GITHUB_REPO@$PLUGIN_MARKET_BRANCH/marketplace/"
 const val PLUGIN_MARKET_RAW_BASE =
     "https://raw.githubusercontent.com/$GITHUB_REPO/$PLUGIN_MARKET_BRANCH/marketplace/"
+
+const val GITEE_PLUGIN_MARKET_RAW_URL =
+    "$GITEE_REPO_URL/raw/$PLUGIN_MARKET_BRANCH/marketplace/plugins-index.json"
+const val GITEE_PLUGIN_MARKET_API_URL =
+    "https://gitee.com/api/v5/repos/$GITEE_REPO/contents/marketplace/plugins-index.json?ref=$PLUGIN_MARKET_BRANCH"
+const val GITEE_PLUGIN_MARKET_RAW_BASE =
+    "$GITEE_REPO_URL/raw/$PLUGIN_MARKET_BRANCH/marketplace/"
 
 const val STARTER_ASSETS_DIR = "starter_plugins"
 
@@ -91,8 +100,13 @@ class PluginMarketClient(
         PLUGIN_MARKET_API_URL to "api",
         PLUGIN_MARKET_RAW_URL to "raw",
     ),
+    private val giteeIndexSources: List<Pair<String, String>> = listOf(
+        GITEE_PLUGIN_MARKET_RAW_URL to "raw",
+        GITEE_PLUGIN_MARKET_API_URL to "gitee_api",
+    ),
     private val cdnBaseUrl: String = PLUGIN_MARKET_CDN_BASE,
     private val rawBaseUrl: String = PLUGIN_MARKET_RAW_BASE,
+    private val giteeRawBaseUrl: String = GITEE_PLUGIN_MARKET_RAW_BASE,
     private val userAgent: String = "FlowBench-Android",
     private val allowHttpForTests: Boolean = false,
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -103,9 +117,16 @@ class PluginMarketClient(
         .followSslRedirects(true)
         .build(),
 ) {
-    suspend fun fetchIndex(cacheFile: File? = null): MarketFetchResult = withContext(Dispatchers.IO) {
+    fun activeIndexSources(useChinaMirror: Boolean = false): List<Pair<String, String>> {
+        return if (useChinaMirror) giteeIndexSources + indexSources else indexSources
+    }
+
+    suspend fun fetchIndex(
+        cacheFile: File? = null,
+        useChinaMirror: Boolean = false,
+    ): MarketFetchResult = withContext(Dispatchers.IO) {
         var lastError: Exception? = null
-        for ((url, kind) in indexSources) {
+        for ((url, kind) in activeIndexSources(useChinaMirror)) {
             try {
                 val parsed = fetchIndexFromSource(url, kind)
                 if (cacheFile != null) {
@@ -145,8 +166,14 @@ class PluginMarketClient(
     }
 
     private fun fetchIndexFromSource(url: String, kind: String): MarketIndexDto {
+        val targetUrl = if (kind == "raw") {
+            val sep = if ('?' in url) "&" else "?"
+            "${url}${sep}cachebust=${System.nanoTime()}"
+        } else {
+            url
+        }
         val req = Request.Builder()
-            .url(url)
+            .url(targetUrl)
             .header("Accept", if (kind == "api") "application/vnd.github+json" else "application/json")
             .header("User-Agent", userAgent)
             .header("Cache-Control", "no-cache")
@@ -157,10 +184,10 @@ class PluginMarketClient(
             if (!resp.isSuccessful) {
                 throw IOException("HTTP ${resp.code}")
             }
-            val jsonText = if (kind == "api") {
+            val jsonText = if (kind == "api" || kind == "gitee_api") {
                 val dto = CompanionJson.decodeFromString<GitHubContentFileDto>(raw)
                 if (!dto.encoding.equals("base64", ignoreCase = true) || dto.content.isBlank()) {
-                    throw IOException("Unexpected GitHub Contents API response")
+                    throw IOException("Unexpected Contents API response")
                 }
                 val decoded = Base64.getMimeDecoder().decode(dto.content)
                 decoded.toString(Charsets.UTF_8)
@@ -173,7 +200,7 @@ class PluginMarketClient(
         }
     }
 
-    fun candidateDownloadUrls(entry: MarketPluginEntry): List<String> {
+    fun candidateDownloadUrls(entry: MarketPluginEntry, useChinaMirror: Boolean = false): List<String> {
         val explicitUrl = entry.url.trim()
         if (explicitUrl.isNotEmpty()) {
             return if (isAllowedPluginDownloadUrl(explicitUrl, allowHttpForTests)) {
@@ -183,13 +210,21 @@ class PluginMarketClient(
             }
         }
         val safeFile = normalizeSafeRelativePath(entry.file) ?: return emptyList()
-        return listOf(
-            cdnBaseUrl.trimEnd('/') + "/" + safeFile,
-            rawBaseUrl.trimEnd('/') + "/" + safeFile,
-        ).filter { isAllowedPluginDownloadUrl(it, allowHttpForTests) }
+        val bases = if (useChinaMirror) {
+            listOf(giteeRawBaseUrl, cdnBaseUrl, rawBaseUrl)
+        } else {
+            listOf(cdnBaseUrl, rawBaseUrl)
+        }
+        return bases
+            .map { it.trimEnd('/') + "/" + safeFile }
+            .distinct()
+            .filter { isAllowedPluginDownloadUrl(it, allowHttpForTests) }
     }
 
-    suspend fun downloadVerifiedPluginBytes(entry: MarketPluginEntry): Pair<String, ByteArray> =
+    suspend fun downloadVerifiedPluginBytes(
+        entry: MarketPluginEntry,
+        useChinaMirror: Boolean = false,
+    ): Pair<String, ByteArray> =
         withContext(Dispatchers.IO) {
             if (!isValidPluginId(entry.id)) {
                 throw PluginVerificationException("Invalid plugin ID: ${entry.id}")
@@ -199,7 +234,7 @@ class PluginMarketClient(
                 throw PluginVerificationException("Plugin entry '${entry.id}' is missing a valid SHA-256 checksum")
             }
 
-            val urls = candidateDownloadUrls(entry)
+            val urls = candidateDownloadUrls(entry, useChinaMirror)
             if (urls.isEmpty()) {
                 throw PluginVerificationException("No trusted download URL available for '${entry.id}'")
             }
@@ -208,6 +243,7 @@ class PluginMarketClient(
                 entry.url.substringBefore('?').substringAfterLast('/').ifBlank { "${entry.id}.zip" }
             }
 
+            var verificationError: PluginVerificationException? = null
             var lastError: Exception? = null
             for (url in urls) {
                 try {
@@ -220,12 +256,12 @@ class PluginMarketClient(
                 } catch (exc: CancellationException) {
                     throw exc
                 } catch (exc: PluginVerificationException) {
-                    throw exc
+                    verificationError = exc
                 } catch (exc: Exception) {
                     lastError = exc
                 }
             }
-            throw lastError ?: IOException("Failed to download plugin '${entry.id}'")
+            throw verificationError ?: lastError ?: IOException("Failed to download plugin '${entry.id}'")
         }
 
     private fun downloadBoundedBytes(url: String): ByteArray {

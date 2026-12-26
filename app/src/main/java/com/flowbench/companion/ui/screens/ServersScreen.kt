@@ -31,15 +31,19 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -68,6 +72,7 @@ import com.flowbench.companion.data.formatDuration
 import com.flowbench.companion.data.formatSpeedKbs
 import com.flowbench.companion.data.matchesAgentQuery
 import com.flowbench.companion.ui.components.MetricStatTile
+import com.flowbench.companion.ui.components.PcConnectionBanner
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.components.stateBadgeColors
@@ -75,6 +80,7 @@ import com.flowbench.companion.ui.components.usageColor
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.AppUiState
+import com.flowbench.companion.viewmodel.ConnectionState
 
 @Composable
 fun ServersScreen(
@@ -90,6 +96,8 @@ fun ServersScreen(
     onResumeAgents: (List<String>) -> Unit,
     onStopAgents: (List<String>) -> Unit,
     onOpenAgentMonitor: (String) -> Unit,
+    onRetryConnect: () -> Unit = {},
+    onRepairQr: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
@@ -100,6 +108,7 @@ fun ServersScreen(
     val allowControl = status?.pc?.allowControl ?: true
     val selected = state.selectedAgentIds
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showBatchSheet by remember { mutableStateOf(false) }
     val isSearching = searchQuery.isNotBlank()
     val filteredItems = remember(items, searchQuery) {
         if (searchQuery.isBlank()) items else items.filter { matchesAgentQuery(it, searchQuery) }
@@ -113,6 +122,16 @@ fun ServersScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (state.connectionState == ConnectionState.OFFLINE || state.connectionState == ConnectionState.REVOKED) {
+            item {
+                PcConnectionBanner(
+                    connectionState = state.connectionState,
+                    onRetryConnect = onRetryConnect,
+                    onRepairQr = onRepairQr,
+                )
+            }
+        }
+
         // Summary, Search & Selection header card
         item {
             SectionCard {
@@ -128,6 +147,8 @@ fun ServersScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             val connText = when {
+                                state.connectionState == ConnectionState.OFFLINE -> s.pcNotConnectedShort()
+                                state.connectionState == ConnectionState.REVOKED -> s.l("设备配对已失效", "Device Pairing Revoked")
                                 agents == null -> s.l("等待连接电脑…", "Waiting for PC…")
                                 !agents.configured -> s.l("电脑端尚未配置控制通道", "Not configured on PC")
                                 agents.connection == "error" -> s.l("通道错误：${agents.connectionError}", "Channel error: ${agents.connectionError}")
@@ -139,7 +160,11 @@ fun ServersScreen(
                             Text(
                                 text = connText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (agents?.connection == "error") sem.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (agents?.connection == "error" || state.connectionState == ConnectionState.OFFLINE || state.connectionState == ConnectionState.REVOKED) {
+                                    sem.danger
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                         IconButton(
@@ -276,115 +301,38 @@ fun ServersScreen(
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            Text(
-                                text = if (isSearching) {
-                                    s.l("匹配 ${filteredItems.size}/${items.size}", "${filteredItems.size}/${items.size}")
-                                } else {
-                                    s.l("共 ${items.size} 台", "${items.size} total")
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Batch action bar immediately below header when servers are selected
-        if (selected.isNotEmpty()) {
-            item {
-                val ids = selected.toList()
-                val visibleSelectedCount = filteredIds.count { it in selected }
-                SectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (isSearching && visibleSelectedCount != ids.size) {
-                                    s.l(
-                                        "已选择 ${ids.size} 台（当前匹配中 $visibleSelectedCount 台）",
-                                        "${ids.size} selected ($visibleSelectedCount in filter)",
+                            if (selected.isNotEmpty()) {
+                                FilledTonalButton(
+                                    onClick = { showBatchSheet = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = s.l("批量操作 (${selected.size})", "Batch (${selected.size})"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                } else {
-                                    s.l("已选择 ${ids.size} 台服务器（批量操作）", "${ids.size} server(s) selected (Batch)")
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Button(
-                                onClick = { onStartAgents(ids) },
-                                enabled = allowControl && !state.actionBusy,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    text = s.l("启动", "Start"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onPauseAgents(ids) },
-                                enabled = allowControl && !state.actionBusy,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    text = s.l("暂停", "Pause"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onResumeAgents(ids) },
-                                enabled = allowControl && !state.actionBusy,
-                                modifier = Modifier.weight(1.1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    text = s.l("继续", "Resume"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { onStopAgents(ids) },
-                                enabled = allowControl && !state.actionBusy,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = sem.danger),
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    text = s.l("停止", "Stop"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { showBatchSheet = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = s.l("批量操作", "Batch"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -793,6 +741,276 @@ fun ServersScreen(
             }
         }
     }
+
+    if (showBatchSheet) {
+        ServerBatchActionsSheet(
+            items = items,
+            selected = selected,
+            allowControl = allowControl,
+            busy = state.actionBusy,
+            onSelectAllOnline = onSelectAllOnline,
+            onSelectAll = { onSelectAgentIds(items.map { it.agentId }) },
+            onClearSelection = onClearSelection,
+            onStart = { ids ->
+                showBatchSheet = false
+                onStartAgents(ids)
+            },
+            onPause = { ids ->
+                showBatchSheet = false
+                onPauseAgents(ids)
+            },
+            onResume = { ids ->
+                showBatchSheet = false
+                onResumeAgents(ids)
+            },
+            onStop = { ids ->
+                showBatchSheet = false
+                onStopAgents(ids)
+            },
+            onDismiss = { showBatchSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ServerBatchActionsSheet(
+    items: List<AgentItem>,
+    selected: Set<String>,
+    allowControl: Boolean,
+    busy: Boolean,
+    onSelectAllOnline: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onStart: (List<String>) -> Unit,
+    onPause: (List<String>) -> Unit,
+    onResume: (List<String>) -> Unit,
+    onStop: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val sem = LocalSemanticColors.current
+    val ids = selected.toList()
+    val byId = remember(items) { items.associateBy { it.agentId } }
+    val onlineCount = ids.count { byId[it]?.online == true }
+    val offlineCount = ids.size - onlineCount
+    val totalOnlineCount = items.count { it.online }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = s.l("批量操作", "Batch Actions"),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (ids.isNotEmpty()) {
+                    StatusPill(
+                        text = s.l("已选 ${ids.size} 台", "${ids.size} selected"),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+
+            // Quick selection actions inside sheet
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (totalOnlineCount > 0) {
+                    FilledTonalButton(
+                        onClick = onSelectAllOnline,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = s.l("仅选在线 ($totalOnlineCount)", "Online ($totalOnlineCount)"),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSelectAll,
+                    enabled = items.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = s.l("全选 (${items.size})", "Select All (${items.size})"),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (ids.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearSelection,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = s.l("清空选择", "Clear Selection"),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            // Selection & online/offline status hint
+            when {
+                ids.isEmpty() -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = s.l(
+                                "尚未选择服务器节点，请先勾选或使用上方快捷选择。",
+                                "No server agents selected. Check servers in the list or use the quick options above.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
+                onlineCount == 0 -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = sem.warningContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = sem.onWarningContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = s.l(
+                                    "所选服务器均不在线，无法发送指令。",
+                                    "Selected server(s) are offline; cannot send commands.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = sem.onWarningContainer,
+                            )
+                        }
+                    }
+                }
+
+                offlineCount > 0 -> {
+                    Text(
+                        text = s.l(
+                            "已选择 ${ids.size} 台（在线 $onlineCount 台 · 离线 $offlineCount 台，发送时将跳过离线节点）",
+                            "${ids.size} selected ($onlineCount online · $offlineCount offline will be skipped)",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = sem.warning,
+                    )
+                }
+
+                else -> {
+                    Text(
+                        text = s.l(
+                            "已选择 ${ids.size} 台在线服务器",
+                            "${ids.size} online server(s) selected",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Batch command buttons (2x2 clean layout)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { onStart(ids) },
+                    enabled = allowControl && !busy,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.l("启动", "Start"), maxLines = 1, softWrap = false)
+                }
+                FilledTonalButton(
+                    onClick = { onPause(ids) },
+                    enabled = allowControl && !busy,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.l("暂停", "Pause"), maxLines = 1, softWrap = false)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { onResume(ids) },
+                    enabled = allowControl && !busy,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.l("继续", "Resume"), maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onStop(ids) },
+                    enabled = allowControl && !busy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = sem.danger),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.l("停止", "Stop"), maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -986,6 +1204,14 @@ private fun ServerAgentCard(
             }
 
             // Per-server controls + Monitor jump button
+            val offlineTonalColors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val offlinePrimaryColors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -995,7 +1221,8 @@ private fun ServerAgentCard(
                     if (isPaused) {
                         Button(
                             onClick = onResume,
-                            enabled = allowControl && !busy && agent.online,
+                            enabled = allowControl && !busy,
+                            colors = if (agent.online) ButtonDefaults.buttonColors() else offlinePrimaryColors,
                             modifier = Modifier.weight(1.15f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -1013,7 +1240,8 @@ private fun ServerAgentCard(
                     } else {
                         FilledTonalButton(
                             onClick = onPause,
-                            enabled = allowControl && !busy && agent.online,
+                            enabled = allowControl && !busy,
+                            colors = if (agent.online) ButtonDefaults.filledTonalButtonColors() else offlineTonalColors,
                             modifier = Modifier.weight(1.1f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -1032,7 +1260,9 @@ private fun ServerAgentCard(
                     OutlinedButton(
                         onClick = onStop,
                         enabled = allowControl && !busy,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = sem.danger),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (agent.online) sem.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                         modifier = Modifier.weight(0.9f),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -1050,7 +1280,8 @@ private fun ServerAgentCard(
                 } else {
                     FilledTonalButton(
                         onClick = onStart,
-                        enabled = allowControl && !busy && agent.online,
+                        enabled = allowControl && !busy,
+                        colors = if (agent.online) ButtonDefaults.filledTonalButtonColors() else offlineTonalColors,
                         modifier = Modifier.weight(1.25f),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),

@@ -82,6 +82,7 @@ private enum class WizardStep {
 
 @Composable
 fun SetupWizardScreen(
+    isVisible: Boolean = true,
     canCancel: Boolean,
     pairState: WizardPairState,
     onPairQr: (String) -> Unit,
@@ -98,7 +99,7 @@ fun SetupWizardScreen(
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    PredictiveBackHandler(enabled = step != WizardStep.WELCOME || canCancel) { progress ->
+    PredictiveBackHandler(enabled = isVisible && (step != WizardStep.WELCOME || canCancel)) { progress ->
         try {
             progress.collect { backEvent ->
                 backProgress = backEvent.progress

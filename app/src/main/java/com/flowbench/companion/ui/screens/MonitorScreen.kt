@@ -66,12 +66,14 @@ import com.flowbench.companion.ui.components.ChartSeries
 import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.MetricLineChart
 import com.flowbench.companion.ui.components.MetricStatTile
+import com.flowbench.companion.ui.components.PcConnectionBanner
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.components.UsageMeterRow
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.AppUiState
+import com.flowbench.companion.viewmodel.ConnectionState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +82,8 @@ fun MonitorScreen(
     onSelectSource: (String) -> Unit,
     onSelectWindow: (Int) -> Unit,
     onTogglePaused: () -> Unit,
+    onRetryConnect: () -> Unit = {},
+    onRepairQr: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
@@ -120,6 +124,16 @@ fun MonitorScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (state.connectionState == ConnectionState.OFFLINE || state.connectionState == ConnectionState.REVOKED) {
+            item {
+                PcConnectionBanner(
+                    connectionState = state.connectionState,
+                    onRetryConnect = onRetryConnect,
+                    onRepairQr = onRepairQr,
+                )
+            }
+        }
+
         // Source selector + search + time window + pause toggle
         item {
             SectionCard {

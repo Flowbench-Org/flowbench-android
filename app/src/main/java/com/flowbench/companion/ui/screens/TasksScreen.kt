@@ -61,12 +61,14 @@ import com.flowbench.companion.data.formatBytes
 import com.flowbench.companion.data.formatDuration
 import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.MetricStatTile
+import com.flowbench.companion.ui.components.PcConnectionBanner
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.components.stateBadgeColors
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.viewmodel.AppUiState
+import com.flowbench.companion.viewmodel.ConnectionState
 
 @Composable
 fun TasksScreen(
@@ -80,6 +82,8 @@ fun TasksScreen(
     onStopCollabBroadcast: () -> Unit,
     onMessage: (String) -> Unit,
     onCloseCollabSession: () -> Unit,
+    onRetryConnect: () -> Unit = {},
+    onRepairQr: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
@@ -99,6 +103,16 @@ fun TasksScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (state.connectionState == ConnectionState.OFFLINE || state.connectionState == ConnectionState.REVOKED) {
+            item {
+                PcConnectionBanner(
+                    connectionState = state.connectionState,
+                    onRetryConnect = onRetryConnect,
+                    onRepairQr = onRepairQr,
+                )
+            }
+        }
+
         // Sub-section switcher inside Tasks (Local Stress vs Collaborative Testing)
         item {
             val collabLabel = if (collab?.active == true) {

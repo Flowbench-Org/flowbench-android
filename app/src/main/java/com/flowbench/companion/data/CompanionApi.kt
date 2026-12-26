@@ -14,8 +14,55 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+
+/**
+ * Returns true when [exc] indicates the phone could not reach the paired PC over LAN / Tailscale
+ * (as opposed to an application-level HTTP API error returned by a reachable PC).
+ */
+fun isPcConnectionException(exc: Throwable?): Boolean {
+    var cur: Throwable? = exc
+    var depth = 0
+    while (cur != null && depth < 8) {
+        if (cur is CompanionApiException) return false
+        if (cur is ConnectException ||
+            cur is SocketTimeoutException ||
+            cur is UnknownHostException ||
+            cur is NoRouteToHostException ||
+            cur is SocketException ||
+            cur is IOException
+        ) {
+            return true
+        }
+        val msg = cur.message?.lowercase().orEmpty()
+        if (msg.contains("failed to connect") ||
+            msg.contains("connection refused") ||
+            msg.contains("econnrefused") ||
+            msg.contains("enetunreach") ||
+            msg.contains("ehostunreach") ||
+            msg.contains("network is unreachable") ||
+            msg.contains("no route to host") ||
+            msg.contains("timed out") ||
+            msg.contains("timeout") ||
+            msg.contains("connection reset") ||
+            msg.contains("socket closed") ||
+            msg.contains("unexpected end of stream") ||
+            msg.contains("broken pipe")
+        ) {
+            return true
+        }
+        cur = cur.cause
+        depth++
+    }
+    return false
+}
 
 data class ProbeResult(
     val host: CandidateHost,

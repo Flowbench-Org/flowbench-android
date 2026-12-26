@@ -19,11 +19,8 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -46,6 +43,7 @@ import com.flowbench.companion.data.formatBytes
 import com.flowbench.companion.data.formatDuration
 import com.flowbench.companion.data.formatSpeedKbs
 import com.flowbench.companion.ui.components.MetricStatTile
+import com.flowbench.companion.ui.components.PcConnectionBanner
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
 import com.flowbench.companion.ui.components.UsageMeterRow
@@ -82,64 +80,13 @@ fun OverviewScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Connection / Revoked alert banner if needed
-        if (state.connectionState == ConnectionState.REVOKED) {
+        if (state.connectionState == ConnectionState.REVOKED || state.connectionState == ConnectionState.OFFLINE) {
             item {
-                SectionCard(containerColor = sem.dangerContainer) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = s.l("设备配对已失效", "Device Pairing Revoked"),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = sem.onDangerContainer,
-                        )
-                        Text(
-                            text = s.l(
-                                "电脑端已移除本机授权。请打开电脑端 FlowBench「手机互联」重新扫码配对。",
-                                "This device was removed on the PC. Open FlowBench Desktop → Mobile Companion and scan again.",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = sem.onDangerContainer,
-                        )
-                        Button(onClick = onRepairQr) {
-                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(s.l("重新扫码配对", "Scan QR to Re-pair"))
-                        }
-                    }
-                }
-            }
-        } else if (state.connectionState == ConnectionState.OFFLINE) {
-            item {
-                SectionCard(containerColor = sem.warningContainer) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WifiOff,
-                            contentDescription = null,
-                            tint = sem.onWarningContainer,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = s.l("正在重连电脑…", "Reconnecting to PC…"),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = sem.onWarningContainer,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = s.l(
-                                    "请确认电脑 FlowBench 正在运行，且处于同一局域网或 Tailscale 网络。",
-                                    "Ensure FlowBench is running on the PC and both devices share the same LAN or Tailscale network.",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = sem.onWarningContainer,
-                            )
-                        }
-                        TextButton(onClick = onRetryConnect) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
+                PcConnectionBanner(
+                    connectionState = state.connectionState,
+                    onRetryConnect = onRetryConnect,
+                    onRepairQr = onRepairQr,
+                )
             }
         }
 
@@ -192,6 +139,8 @@ fun OverviewScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             val subtitle = when {
+                                state.connectionState == ConnectionState.OFFLINE -> s.pcNotConnectedShort()
+                                state.connectionState == ConnectionState.REVOKED -> s.l("设备配对已失效", "Device Pairing Revoked")
                                 stress == null -> s.l("等待同步电脑状态…", "Waiting for PC status…")
                                 stress.plan.targets.isNotEmpty() -> {
                                     val first = stress.plan.targets.first()

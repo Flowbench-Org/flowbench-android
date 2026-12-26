@@ -1,8 +1,11 @@
 package com.flowbench.companion.ui.screens
 
+import android.Manifest
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -73,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -87,6 +92,7 @@ import com.flowbench.companion.data.AppLanguage
 import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.data.ThemeColor
 import com.flowbench.companion.data.ThemeMode
+import com.flowbench.companion.notifications.CompanionNotificationHelper
 import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
 import com.flowbench.companion.ui.components.SectionCard
@@ -96,6 +102,7 @@ import com.flowbench.companion.ui.theme.LocalIsDarkTheme
 import com.flowbench.companion.ui.theme.LocalSemanticColors
 import com.flowbench.companion.ui.theme.scheme
 import com.flowbench.companion.viewmodel.AppUiState
+import com.flowbench.companion.viewmodel.ConnectionState
 import com.flowbench.companion.viewmodel.UpdateStatus
 import kotlinx.coroutines.CancellationException
 
@@ -113,6 +120,13 @@ fun SettingsScreen(
     onSetThemeColor: (ThemeColor) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    onSetNotificationsEnabled: (Boolean) -> Unit = {},
+    onSetLiveStatusNotificationEnabled: (Boolean) -> Unit = {},
+    onSetTaskAlertsEnabled: (Boolean) -> Unit = {},
+    onSetConnectionAlertsEnabled: (Boolean) -> Unit = {},
+    onNotificationPermissionResult: (Boolean) -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onShowDesktopWindow: () -> Unit,
     onOpenDesktopLogs: () -> Unit,
     onCloseDesktopLogs: () -> Unit,
@@ -121,6 +135,7 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
+    onSetChinaMirror: (Boolean) -> Unit = {},
     onOpenReleasesInBrowser: () -> Unit,
     onDisableLanguagePack: (String) -> Unit = {},
     onOpenPluginsTab: () -> Unit = {},
@@ -128,12 +143,19 @@ fun SettingsScreen(
     val s = LocalAppStrings.current
     val sem = LocalSemanticColors.current
     val isDark = LocalIsDarkTheme.current
+    val context = LocalContext.current
     var pendingRemove by remember { mutableStateOf<PairedComputer?>(null) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    PredictiveBackHandler { progress ->
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        onNotificationPermissionResult(granted)
+    }
+
+    PredictiveBackHandler(enabled = state.showSettings && !state.showWizard) { progress ->
         try {
             progress.collect { backEvent ->
                 backProgress = backEvent.progress
@@ -319,7 +341,16 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (!allowControl || !allowPower) {
+                        if (state.connectionState == ConnectionState.OFFLINE) {
+                            Text(
+                                text = s.l(
+                                    "当前未连接到电脑，连接恢复后即可使用远程工具。",
+                                    "Not connected to PC. Remote tools will work once reconnected.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = sem.warning,
+                            )
+                        } else if (!allowControl || !allowPower) {
                             Text(
                                 text = if (!allowControl) {
                                     s.l("电脑端当前处于只读模式，远程窗口与关机控制已禁用。",
@@ -355,6 +386,246 @@ fun SettingsScreen(
                             selected = state.pollIntervalMs,
                             onSelect = onSetPollInterval,
                         )
+                    }
+                }
+            }
+
+            // Notifications & Live Status
+            item {
+                val notif = state.notifications
+                val permGranted = state.notificationPermissionGranted
+                val statusPill = when {
+                    !notif.enabled -> Triple(
+                        s.l("已关闭", "Off"),
+                        MaterialTheme.colorScheme.surfaceContainerHighest,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    !permGranted -> Triple(
+                        s.l("未授权", "No permission"),
+                        sem.warningContainer,
+                        sem.onWarningContainer,
+                    )
+
+                    else -> Triple(
+                        s.l("已开启", "On"),
+                        sem.successContainer,
+                        sem.onSuccessContainer,
+                    )
+                }
+                SectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = s.l("通知提醒", "Notifications"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            StatusPill(
+                                text = statusPill.first,
+                                containerColor = statusPill.second,
+                                contentColor = statusPill.third,
+                                dotColor = when {
+                                    !notif.enabled -> MaterialTheme.colorScheme.outline
+                                    !permGranted -> sem.warning
+                                    else -> sem.success
+                                },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.l("状态与事件通知", "Status & Event Notifications"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = s.l(
+                                        "通过系统通知及时告知任务进度、完成结果与电脑连接状态",
+                                        "Use system notifications for task progress, completion, and PC connection status",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = notif.enabled,
+                                onCheckedChange = { enable ->
+                                    if (enable &&
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !CompanionNotificationHelper.hasRuntimePermissionOnly(context)
+                                    ) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        onSetNotificationsEnabled(enable)
+                                    }
+                                },
+                            )
+                        }
+
+                        if (notif.enabled && !permGranted) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = sem.warningContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = s.l(
+                                            "尚未开启系统通知权限，无法发送状态与完成提醒。",
+                                            "System notification permission is off; status and completion alerts cannot be delivered.",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = sem.onWarningContainer,
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                !CompanionNotificationHelper.hasRuntimePermissionOnly(context)
+                                            ) {
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                onOpenNotificationSettings()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(s.l("开启通知权限", "Enable Permission"))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (notif.enabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.l("实时状态常驻通知", "Live Status Notification"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = s.l(
+                                            "在通知栏常驻显示电脑状态与任务进度，并支持后台持续监控",
+                                            "Keep an ongoing status notification for live progress and background monitoring",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = notif.liveStatusEnabled,
+                                    onCheckedChange = onSetLiveStatusNotificationEnabled,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.l("任务与服务器提醒", "Task & Server Alerts"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = s.l(
+                                            "电脑压测、服务器节点及协同任务完成或出错时提醒",
+                                            "Alert when PC stress tests, server jobs, or collab sessions finish or fail",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = notif.taskAlertsEnabled,
+                                    onCheckedChange = onSetTaskAlertsEnabled,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.l("电脑断连与重连提醒", "Connection Alerts"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = s.l(
+                                            "未连接到电脑、恢复连接或配对失效时提醒",
+                                            "Alert when disconnected from PC, reconnected, or pairing is revoked",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = notif.connectionAlertsEnabled,
+                                    onCheckedChange = onSetConnectionAlertsEnabled,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onSendTestNotification,
+                                    enabled = permGranted,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = s.l("发送测试通知", "Send Test"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenNotificationSettings,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = s.l("系统设置", "System Settings"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -492,12 +763,24 @@ fun SettingsScreen(
 
                             Text(
                                 text = when {
-                                    upd.hasUpdate && upd.release != null -> s.l(
-                                        "当前版本 v${BuildConfig.VERSION_NAME}，GitHub Releases 已有新版 ${upd.release.tagName}。",
-                                        "Current v${BuildConfig.VERSION_NAME}; ${upd.release.tagName} is available on GitHub Releases.",
-                                    )
+                                    upd.hasUpdate && upd.release != null -> if (upd.release.fromChinaMirror) {
+                                        s.l(
+                                            "当前版本 v${BuildConfig.VERSION_NAME}，Gitee 镜像已有新版 ${upd.release.tagName}。",
+                                            "Current v${BuildConfig.VERSION_NAME}; ${upd.release.tagName} is available on the Gitee mirror.",
+                                        )
+                                    } else {
+                                        s.l(
+                                            "当前版本 v${BuildConfig.VERSION_NAME}，GitHub Releases 已有新版 ${upd.release.tagName}。",
+                                            "Current v${BuildConfig.VERSION_NAME}; ${upd.release.tagName} is available on GitHub Releases.",
+                                        )
+                                    }
 
                                     upd.status == UpdateStatus.ERROR && !upd.error.isNullOrBlank() -> upd.error
+                                    state.chinaMirror -> s.l(
+                                        "通过 Gitee 镜像检查并下载 FlowBench 安卓端更新（当前 v${BuildConfig.VERSION_NAME}）。",
+                                        "Check and download FlowBench Android updates from the Gitee mirror (current v${BuildConfig.VERSION_NAME}).",
+                                    )
+
                                     else -> s.l(
                                         "通过 GitHub Releases 检查并下载 FlowBench 安卓端更新（当前 v${BuildConfig.VERSION_NAME}）。",
                                         "Check and download FlowBench Android updates from GitHub Releases (current v${BuildConfig.VERSION_NAME}).",
@@ -581,7 +864,11 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                     Text(
-                                        text = s.l("静默查询 GitHub Releases 最新正式版", "Silently query latest GitHub Release"),
+                                        text = if (state.chinaMirror) {
+                                            s.l("静默查询 Gitee 镜像最新正式版", "Silently query latest Gitee mirror release")
+                                        } else {
+                                            s.l("静默查询 GitHub Releases 最新正式版", "Silently query latest GitHub Release")
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -591,6 +878,63 @@ fun SettingsScreen(
                                     onCheckedChange = onSetAutoCheckUpdates,
                                 )
                             }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.l("中国大陆镜像", "Mainland China mirror"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = s.l(
+                                            "优先使用 Gitee 镜像（https://gitee.com/flowbench-org/flowbench-android）检查更新与下载插件",
+                                            "Prefer the Gitee mirror (https://gitee.com/flowbench-org/flowbench-android) for updates and plugins",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.chinaMirror,
+                                    onCheckedChange = onSetChinaMirror,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // F-Droid flavor: still expose Mainland China mirror for Plugin Marketplace downloads
+                item {
+                    SectionCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.l("中国大陆镜像", "Mainland China mirror"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = s.l(
+                                        "优先使用 Gitee 镜像（https://gitee.com/flowbench-org/flowbench-android）下载插件",
+                                        "Prefer the Gitee mirror (https://gitee.com/flowbench-org/flowbench-android) for marketplace plugins",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.chinaMirror,
+                                onCheckedChange = onSetChinaMirror,
+                            )
                         }
                     }
                 }

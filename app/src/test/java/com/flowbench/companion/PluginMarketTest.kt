@@ -1,6 +1,9 @@
 package com.flowbench.companion
 
 import com.flowbench.companion.data.CompanionJson
+import com.flowbench.companion.plugins.GITEE_PLUGIN_MARKET_API_URL
+import com.flowbench.companion.plugins.GITEE_PLUGIN_MARKET_RAW_BASE
+import com.flowbench.companion.plugins.GITEE_PLUGIN_MARKET_RAW_URL
 import com.flowbench.companion.plugins.MarketIndexDto
 import com.flowbench.companion.plugins.MarketPluginEntry
 import com.flowbench.companion.plugins.PluginManager
@@ -192,5 +195,76 @@ class PluginMarketTest {
         assertEquals("Серверы", ruStrings.l("服务器", "Servers"))
         assertEquals("Сервер", ruStrings.l("服务器", "Server"))
         assertEquals("Установлено (6)", ruStrings.l("已安装 (6)", "Installed (6)"))
+    }
+
+    @Test
+    fun chinaMirror_prefersGiteeIndexAndDownloadUrlsWithFallback() = runTest {
+        val defaultMarket = PluginMarketClient()
+        val mirrorSources = defaultMarket.activeIndexSources(useChinaMirror = true)
+        assertEquals(GITEE_PLUGIN_MARKET_RAW_URL to "raw", mirrorSources[0])
+        assertEquals(GITEE_PLUGIN_MARKET_API_URL to "gitee_api", mirrorSources[1])
+
+        val sample = MarketPluginEntry(id = "demo", file = "demo.html")
+        val mirrorUrls = defaultMarket.candidateDownloadUrls(sample, useChinaMirror = true)
+        assertEquals("${GITEE_PLUGIN_MARKET_RAW_BASE}demo.html", mirrorUrls.first())
+        assertEquals(3, mirrorUrls.size)
+
+        val payload = "<!doctype html><html><body>OK</body></html>".toByteArray(Charsets.UTF_8)
+        val goodHash = computeBytesSha256(payload)
+        val indexJson = """
+            {
+              "api": 1,
+              "updated": "2026-12-26",
+              "plugins": [
+                {
+                  "id": "gitee_demo",
+                  "type": "page",
+                  "name": ["镜像插件", "Mirror Plugin"],
+                  "version": "1.0.0",
+                  "file": "gitee_demo.html",
+                  "sha256": "$goodHash"
+                }
+              ]
+            }
+        """.trimIndent()
+        val hits = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty().substringBefore('?')
+                hits.add(path)
+                return when (path) {
+                    "/gitee/index.json" -> MockResponse().setBody(indexJson)
+                    "/gitee/raw/gitee_demo.html" -> MockResponse().setBody(payload.toString(Charsets.UTF_8))
+                    "/gitee/raw/stale.html" -> MockResponse().setBody("STALE")
+                    "/cdn/stale.html" -> MockResponse().setBody(payload.toString(Charsets.UTF_8))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val market = PluginMarketClient(
+            indexSources = listOf(server.url("/github/index.json").toString() to "raw"),
+            giteeIndexSources = listOf(server.url("/gitee/index.json").toString() to "raw"),
+            cdnBaseUrl = server.url("/cdn/").toString(),
+            rawBaseUrl = server.url("/raw/").toString(),
+            giteeRawBaseUrl = server.url("/gitee/raw/").toString(),
+            allowHttpForTests = true,
+        )
+
+        val fetched = market.fetchIndex(useChinaMirror = true)
+        assertFalse(fetched.fromCache)
+        assertEquals("gitee_demo", fetched.index.plugins.first().id)
+        assertEquals(listOf("/gitee/index.json"), hits)
+
+        val (_, bytes) = market.downloadVerifiedPluginBytes(fetched.index.plugins.first(), useChinaMirror = true)
+        assertEquals(goodHash, computeBytesSha256(bytes))
+        assertEquals("/gitee/raw/gitee_demo.html", hits.last())
+
+        // Stale mirror file falls back to CDN when SHA-256 mismatches.
+        val staleEntry = fetched.index.plugins.first().copy(file = "stale.html")
+        val (_, fallbackBytes) = market.downloadVerifiedPluginBytes(staleEntry, useChinaMirror = true)
+        assertEquals(goodHash, computeBytesSha256(fallbackBytes))
+        assertTrue("/gitee/raw/stale.html" in hits)
+        assertTrue("/cdn/stale.html" in hits)
     }
 }

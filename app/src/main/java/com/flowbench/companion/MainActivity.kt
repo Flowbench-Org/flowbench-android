@@ -1,13 +1,19 @@
 package com.flowbench.companion
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -49,6 +55,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flowbench.companion.notifications.CompanionNotificationHelper
+import com.flowbench.companion.notifications.NotificationDestination
 import com.flowbench.companion.ui.components.ComputerSwitcherSheet
 import com.flowbench.companion.ui.components.FlowBenchSnackbarHost
 import com.flowbench.companion.ui.components.HighRateConfirmDialog
@@ -95,6 +104,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationIntent(intent)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val strings = rememberAppStrings(
@@ -112,6 +122,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val rawDest = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_DESTINATION)
+        val dest = NotificationDestination.fromKey(rawDest) ?: return
+        viewModel.handleNotificationDestination(dest)
     }
 
     override fun onStart() {
@@ -133,6 +155,23 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
     val sem = LocalSemanticColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSwitcherSheet by remember { mutableStateOf(false) }
+
+    val initialNotifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted, fromUserToggle = false)
+    }
+
+    LaunchedEffect(state.showWizard, state.shouldRequestNotificationPermission) {
+        if (!state.showWizard && state.shouldRequestNotificationPermission) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                viewModel.consumeInitialNotificationPermissionPrompt()
+                initialNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.consumeInitialNotificationPermissionPrompt()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collectLatest { msg ->
@@ -213,17 +252,30 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                                             if (activePc != null) {
                                                 append(activePc.activeHost)
                                                 append(" · ")
-                                                append(s.hostKindLabel(activePc.activeHostKind))
-                                            }
-                                            if (mainState.connectionState == ConnectionState.ONLINE && mainState.latencyMs != null) {
-                                                append(" · ${mainState.latencyMs}ms")
+                                                when (mainState.connectionState) {
+                                                    ConnectionState.ONLINE -> {
+                                                        append(s.hostKindLabel(activePc.activeHostKind))
+                                                        if (mainState.latencyMs != null) {
+                                                            append(" · ${mainState.latencyMs}ms")
+                                                        }
+                                                    }
+                                                    ConnectionState.CONNECTING -> append(s.l("连接中…", "Connecting…"))
+                                                    ConnectionState.OFFLINE -> append(s.pcNotConnectedShort())
+                                                    ConnectionState.REVOKED -> append(s.l("配对已失效", "Pairing revoked"))
+                                                }
                                             }
                                         }
                                         if (sub.isNotBlank()) {
                                             Text(
                                                 text = sub,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (mainState.connectionState == ConnectionState.OFFLINE ||
+                                                    mainState.connectionState == ConnectionState.REVOKED
+                                                ) {
+                                                    sem.danger
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -313,17 +365,27 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
             }
         }
 
+        var wasShowingWizard by remember { mutableStateOf(state.showWizard) }
+        val closingSettingsBehindWizard = wasShowingWizard && !state.showWizard && !state.showSettings
+        SideEffect {
+            wasShowingWizard = state.showWizard
+        }
+
         AnimatedVisibility(
-            visible = state.showSettings && !state.showWizard,
+            visible = state.showSettings,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f),
             enter = slideInHorizontally(
                 animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
             ) { it },
-            exit = slideOutHorizontally(
-                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
-            ) { it },
+            exit = if (closingSettingsBehindWizard) {
+                ExitTransition.None
+            } else {
+                slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+                ) { it }
+            },
         ) {
             SettingsScreen(
                 state = state,
@@ -337,6 +399,15 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onSetThemeColor = viewModel::setThemeColor,
                 onSetDynamicColor = viewModel::setDynamicColor,
                 onSetLanguage = viewModel::setLanguage,
+                onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
+                onSetLiveStatusNotificationEnabled = viewModel::setLiveStatusNotificationEnabled,
+                onSetTaskAlertsEnabled = viewModel::setTaskAlertsEnabled,
+                onSetConnectionAlertsEnabled = viewModel::setConnectionAlertsEnabled,
+                onNotificationPermissionResult = { granted ->
+                    viewModel.onNotificationPermissionResult(granted, fromUserToggle = true)
+                },
+                onSendTestNotification = viewModel::sendTestNotification,
+                onOpenNotificationSettings = viewModel::openSystemNotificationSettings,
                 onShowDesktopWindow = viewModel::showDesktopWindow,
                 onOpenDesktopLogs = viewModel::openDesktopLogs,
                 onCloseDesktopLogs = viewModel::closeDesktopLogs,
@@ -345,6 +416,7 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onOpenUpdateDialog = viewModel::openUpdateDialog,
                 onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                onSetChinaMirror = viewModel::setChinaMirrorEnabled,
                 onOpenReleasesInBrowser = viewModel::openReleaseInBrowser,
                 onDisableLanguagePack = { id -> viewModel.togglePluginEnabled(id, false) },
                 onOpenPluginsTab = { viewModel.selectTab(MainTab.PLUGINS) },
@@ -395,6 +467,7 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
             ) { it },
         ) {
             SetupWizardScreen(
+                isVisible = state.showWizard,
                 canCancel = state.wizardCanCancel,
                 pairState = state.wizardState,
                 onPairQr = viewModel::pairFromQrText,
@@ -600,6 +673,8 @@ private fun MainTabContent(
                 onStopCollabBroadcast = viewModel::stopCollabBroadcast,
                 onCloseCollabSession = viewModel::closeCollabSession,
                 onMessage = viewModel::emitMessage,
+                onRetryConnect = viewModel::refreshNow,
+                onRepairQr = viewModel::openAddComputerWizard,
             )
         }
 
@@ -617,6 +692,8 @@ private fun MainTabContent(
                 onResumeAgents = viewModel::resumeServerAgents,
                 onStopAgents = viewModel::stopServerAgents,
                 onOpenAgentMonitor = viewModel::openMonitorForAgent,
+                onRetryConnect = viewModel::refreshNow,
+                onRepairQr = viewModel::openAddComputerWizard,
             )
         }
 
@@ -626,6 +703,8 @@ private fun MainTabContent(
                 onSelectSource = viewModel::setMonitorSource,
                 onSelectWindow = viewModel::setMonitorWindow,
                 onTogglePaused = viewModel::toggleMonitorPaused,
+                onRetryConnect = viewModel::refreshNow,
+                onRepairQr = viewModel::openAddComputerWizard,
             )
         }
 

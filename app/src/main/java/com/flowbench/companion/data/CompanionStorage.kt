@@ -108,6 +108,12 @@ class CompanionStorage(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, enabled).apply()
     }
 
+    fun isChinaMirrorEnabled(): Boolean = prefs.getBoolean(KEY_CHINA_MIRROR, false)
+
+    fun setChinaMirrorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHINA_MIRROR, enabled).apply()
+    }
+
     fun getIgnoredUpdateTag(): String? = prefs.getString(KEY_IGNORED_UPDATE_TAG, null)
 
     fun setIgnoredUpdateTag(tag: String?) {
@@ -115,6 +121,36 @@ class CompanionStorage(context: Context) {
             if (tag.isNullOrBlank()) remove(KEY_IGNORED_UPDATE_TAG)
             else putString(KEY_IGNORED_UPDATE_TAG, tag)
         }.apply()
+    }
+
+    fun isNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+    }
+
+    fun isLiveStatusNotificationEnabled(): Boolean = prefs.getBoolean(KEY_LIVE_STATUS_NOTIFICATION, true)
+
+    fun setLiveStatusNotificationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIVE_STATUS_NOTIFICATION, enabled).apply()
+    }
+
+    fun isTaskAlertsEnabled(): Boolean = prefs.getBoolean(KEY_TASK_ALERTS_ENABLED, true)
+
+    fun setTaskAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TASK_ALERTS_ENABLED, enabled).apply()
+    }
+
+    fun isConnectionAlertsEnabled(): Boolean = prefs.getBoolean(KEY_CONNECTION_ALERTS_ENABLED, true)
+
+    fun setConnectionAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONNECTION_ALERTS_ENABLED, enabled).apply()
+    }
+
+    fun hasAskedNotificationPermission(): Boolean = prefs.getBoolean(KEY_ASKED_NOTIFICATION_PERM, false)
+
+    fun setAskedNotificationPermission(asked: Boolean) {
+        prefs.edit().putBoolean(KEY_ASKED_NOTIFICATION_PERM, asked).apply()
     }
 
     companion object {
@@ -127,6 +163,12 @@ class CompanionStorage(context: Context) {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_POLL_INTERVAL_MS = "poll_interval_ms"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_CHINA_MIRROR = "china_mirror"
         private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
+        private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        private const val KEY_LIVE_STATUS_NOTIFICATION = "live_status_notification"
+        private const val KEY_TASK_ALERTS_ENABLED = "task_alerts_enabled"
+        private const val KEY_CONNECTION_ALERTS_ENABLED = "connection_alerts_enabled"
+        private const val KEY_ASKED_NOTIFICATION_PERM = "asked_notification_permission"
     }
 }

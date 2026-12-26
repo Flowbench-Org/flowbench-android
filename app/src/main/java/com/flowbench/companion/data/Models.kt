@@ -478,3 +478,25 @@ fun matchesAgentQuery(agent: AgentItem, query: String): Boolean {
     ).filter { it.isNotBlank() }.joinToString(" ").lowercase()
     return terms.all { it in haystack }
 }
+
+data class AgentCommandSelection(
+    val onlineIds: List<String>,
+    val offlineAgents: List<AgentItem>,
+)
+
+fun partitionAgentsByOnline(
+    agentIds: List<String>,
+    knownAgents: List<AgentItem>,
+): AgentCommandSelection {
+    val byId = knownAgents.associateBy { it.agentId }
+    val onlineIds = mutableListOf<String>()
+    val offlineAgents = mutableListOf<AgentItem>()
+    for (id in agentIds.distinct()) {
+        val item = byId[id]
+        when {
+            item == null || item.online -> onlineIds.add(id)
+            else -> offlineAgents.add(item)
+        }
+    }
+    return AgentCommandSelection(onlineIds = onlineIds, offlineAgents = offlineAgents)
+}

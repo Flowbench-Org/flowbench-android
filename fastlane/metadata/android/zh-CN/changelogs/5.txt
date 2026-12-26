@@ -1,0 +1,2 @@
+- 设置页新增「中国大陆镜像」开关，支持通过 Gitee 镜像（https://gitee.com/flowbench-org/flowbench-android）检查更新、下载 APK 及拉取插件市场
+- 新增实时状态常驻通知与任务完成、断连重连系统提醒，并优化离线状态与服务器在线筛选体验

@@ -29,6 +29,11 @@ const val GITHUB_RELEASES_URL = "https://github.com/$GITHUB_REPO/releases"
 const val GITHUB_LATEST_PAGE_URL = "https://github.com/$GITHUB_REPO/releases/latest"
 const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
 
+const val GITEE_REPO = "flowbench-org/flowbench-android"
+const val GITEE_REPO_URL = "https://gitee.com/$GITEE_REPO"
+const val GITEE_RELEASES_URL = "$GITEE_REPO_URL/releases"
+const val GITEE_LATEST_API_URL = "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest"
+
 private val APK_FILENAME_REGEX = Regex("^FlowBench-Android-[0-9A-Za-z._-]+\\.apk$", RegexOption.IGNORE_CASE)
 private val TAG_PATH_REGEX = Regex("^/[^/]+/[^/]+/releases/tag/([^/?#]+)$")
 private val CACHED_APK_REGEX = Regex("^FlowBench-Android-(.+?)\\.apk(?:\\.[0-9a-f]{8})?(\\.part)?$", RegexOption.IGNORE_CASE)
@@ -73,6 +78,7 @@ data class ReleaseInfo(
     val htmlUrl: String,
     val publishedAt: String,
     val asset: ReleaseAsset?,
+    val fromChinaMirror: Boolean = false,
 )
 
 data class UpdateDownloadProgress(
@@ -88,6 +94,8 @@ data class UpdateDownloadProgress(
 }
 
 class UpdateVerificationException(message: String) : IOException(message)
+
+class NoPublishedReleaseException(message: String) : IOException(message)
 
 fun normalizeVersion(raw: String): String = raw.trim().trimStart('v', 'V')
 
@@ -120,14 +128,24 @@ fun isNewerVersion(latest: String, current: String): Boolean {
     return currentIsPre && !latestIsPre
 }
 
-fun isTrustedDownloadUrl(url: String, allowHttpForTests: Boolean = false): Boolean {
+fun isTrustedDownloadUrl(
+    url: String,
+    allowHttpForTests: Boolean = false,
+    allowGitee: Boolean = false,
+): Boolean {
     val parsed = url.toHttpUrlOrNull() ?: return false
     if (allowHttpForTests && (parsed.host == "127.0.0.1" || parsed.host == "localhost")) {
         return true
     }
     if (!parsed.isHttps) return false
     val host = parsed.host.lowercase()
-    return host in TRUSTED_DOWNLOAD_HOSTS || host.endsWith(".githubusercontent.com")
+    if (host in TRUSTED_DOWNLOAD_HOSTS || host.endsWith(".githubusercontent.com")) {
+        return true
+    }
+    if (allowGitee && host == "gitee.com") {
+        return parsed.encodedPath.lowercase().startsWith("/${GITEE_REPO.lowercase()}/")
+    }
+    return false
 }
 
 fun extractSha256Digest(rawDigest: String?): String {
@@ -141,11 +159,12 @@ fun pickApkAsset(
     releaseTag: String,
     assets: List<GitHubAssetDto>,
     allowHttpForTests: Boolean = false,
+    allowGitee: Boolean = false,
 ): ReleaseAsset? {
     val version = normalizeVersion(releaseTag)
     val valid = assets.filter { asset ->
         asset.name.endsWith(".apk", ignoreCase = true) &&
-            isTrustedDownloadUrl(asset.browserDownloadUrl, allowHttpForTests)
+            isTrustedDownloadUrl(asset.browserDownloadUrl, allowHttpForTests, allowGitee)
     }
     if (valid.isEmpty()) return null
 
@@ -228,6 +247,7 @@ fun cleanupOldUpdates(updatesDir: File, currentVersion: String) {
 class AppUpdater(
     private val apiUrl: String = GITHUB_LATEST_API_URL,
     private val latestPageUrl: String = GITHUB_LATEST_PAGE_URL,
+    private val giteeApiUrl: String = GITEE_LATEST_API_URL,
     private val userAgent: String = "FlowBench-Android",
     private val allowHttpForTests: Boolean = false,
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -239,10 +259,15 @@ class AppUpdater(
         .build(),
 ) {
     /**
-     * Checks GitHub Releases for the latest published version.
-     * Falls back to following `/releases/latest` redirect if the REST API fails (e.g. rate limit).
+     * Checks GitHub Releases (or Gitee Releases when [useChinaMirror] is enabled)
+     * for the latest published stable version.
+     * On GitHub, falls back to following `/releases/latest` redirect if the REST API fails.
+     * On Gitee, strictly requires a published Release (does not fall back to Git tags).
      */
-    suspend fun checkLatestRelease(): ReleaseInfo = withContext(Dispatchers.IO) {
+    suspend fun checkLatestRelease(useChinaMirror: Boolean = false): ReleaseInfo = withContext(Dispatchers.IO) {
+        if (useChinaMirror) {
+            return@withContext checkGiteeLatestRelease()
+        }
         val apiError: Exception? = try {
             val req = Request.Builder()
                 .url(apiUrl)
@@ -312,6 +337,42 @@ class AppUpdater(
         }
     }
 
+    private fun checkGiteeLatestRelease(): ReleaseInfo {
+        val req = Request.Builder()
+            .url(giteeApiUrl)
+            .header("Accept", "application/json")
+            .header("User-Agent", userAgent)
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 404) {
+                throw NoPublishedReleaseException("Gitee mirror has no published release (HTTP 404)")
+            }
+            if (!resp.isSuccessful) {
+                throw IOException("Gitee API HTTP ${resp.code}")
+            }
+            val dto = CompanionJson.decodeFromString<GitHubReleaseDto>(raw)
+            val tag = dto.tagName.trim()
+            if (tag.isEmpty() || dto.draft || dto.prerelease) {
+                throw NoPublishedReleaseException("Gitee mirror has no published stable release")
+            }
+            val version = normalizeVersion(tag)
+            val htmlUrl = dto.htmlUrl.takeIf { it.isNotBlank() } ?: "$GITEE_RELEASES_URL/tag/$tag"
+            val asset = pickApkAsset(tag, dto.assets, allowHttpForTests, allowGitee = true)
+            return ReleaseInfo(
+                tagName = tag,
+                version = version,
+                title = dto.name.ifBlank { "FlowBench Android $tag" },
+                notes = dto.body.trim(),
+                htmlUrl = htmlUrl,
+                publishedAt = dto.publishedAt,
+                asset = asset,
+                fromChinaMirror = true,
+            )
+        }
+    }
+
     private fun probeFallbackApkAsset(tagPageUrl: String, tag: String): ReleaseAsset? {
         val base = tagPageUrl.substringBefore("/releases/tag/")
         if (base == tagPageUrl) return null
@@ -360,7 +421,7 @@ class AppUpdater(
         onProgress: (UpdateDownloadProgress) -> Unit = {},
     ): File = withContext(Dispatchers.IO) {
         val asset = release.asset ?: throw IOException("No downloadable APK asset in this release")
-        if (!isTrustedDownloadUrl(asset.downloadUrl, allowHttpForTests)) {
+        if (!isTrustedDownloadUrl(asset.downloadUrl, allowHttpForTests, allowGitee = release.fromChinaMirror)) {
             throw UpdateVerificationException("Untrusted download URL")
         }
 

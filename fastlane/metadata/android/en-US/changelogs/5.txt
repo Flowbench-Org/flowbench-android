@@ -1,0 +1,2 @@
+- Added a Mainland China mirror switch in Settings to prefer the Gitee mirror (https://gitee.com/flowbench-org/flowbench-android) for app updates, APK downloads, and marketplace plugins
+- Added ongoing live status notifications, task/connection alerts, and improved offline/server status handling
