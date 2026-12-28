@@ -25,6 +25,7 @@ import com.flowbench.companion.data.ReleaseInfo
 import com.flowbench.companion.data.StatusResponse
 import com.flowbench.companion.data.ThemeColor
 import com.flowbench.companion.data.ThemeMode
+import com.flowbench.companion.data.UpdateRateLimitException
 import com.flowbench.companion.data.UpdateVerificationException
 import com.flowbench.companion.data.cleanupOldUpdates
 import com.flowbench.companion.data.isNewerVersion
@@ -1661,6 +1662,33 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(update = it.update.copy(status = UpdateStatus.IDLE))
                     }
                 }
+            } catch (exc: UpdateRateLimitException) {
+                if (manual) {
+                    val errMsg = if (mirror) {
+                        t(
+                            "Gitee 镜像暂时限制了查询次数，请稍后再试或前往发布页查看。",
+                            "Gitee mirror is temporarily limiting requests. Try again later or open the release page.",
+                        )
+                    } else {
+                        t(
+                            "GitHub 暂时限制了查询次数，请稍后再试或前往发布页查看。",
+                            "GitHub is temporarily limiting requests. Try again later or open the release page.",
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                status = UpdateStatus.ERROR,
+                                error = errMsg,
+                            )
+                        )
+                    }
+                    emitMessage(errMsg)
+                } else {
+                    _uiState.update {
+                        it.copy(update = it.update.copy(status = UpdateStatus.IDLE))
+                    }
+                }
             } catch (exc: Exception) {
                 if (manual) {
                     val errMsg = t(
@@ -2027,33 +2055,6 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (exc: CancellationException) {
                 throw exc
-            } catch (exc: NoPublishedReleaseException) {
-                if (manual) {
-                    val errMsg = if (mirror) {
-                        t(
-                            "Gitee 镜像暂未发布发行版，请前往发布页查看或关闭中国大陆镜像。",
-                            "No release has been published on the Gitee mirror yet. Open the release page or disable the Mainland China mirror.",
-                        )
-                    } else {
-                        t(
-                            "检查更新失败：${exc.message ?: "暂无可用发行版"}",
-                            "Update check failed: ${exc.message ?: "no published release found"}",
-                        )
-                    }
-                    _uiState.update {
-                        it.copy(
-                            update = it.update.copy(
-                                status = UpdateStatus.ERROR,
-                                error = errMsg,
-                            )
-                        )
-                    }
-                    emitMessage(errMsg)
-                } else {
-                    _uiState.update {
-                        it.copy(update = it.update.copy(status = UpdateStatus.IDLE))
-                    }
-                }
             } catch (exc: Exception) {
                 _uiState.update {
                     it.copy(

@@ -32,11 +32,14 @@ const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/$GITHUB_REPO/rel
 const val GITEE_REPO = "flowbench-org/flowbench-android"
 const val GITEE_REPO_URL = "https://gitee.com/$GITEE_REPO"
 const val GITEE_RELEASES_URL = "$GITEE_REPO_URL/releases"
+const val GITEE_LATEST_PAGE_URL = "$GITEE_RELEASES_URL/latest"
 const val GITEE_LATEST_API_URL = "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest"
 
 private val APK_FILENAME_REGEX = Regex("^FlowBench-Android-[0-9A-Za-z._-]+\\.apk$", RegexOption.IGNORE_CASE)
 private val TAG_PATH_REGEX = Regex("^/[^/]+/[^/]+/releases/tag/([^/?#]+)$")
 private val CACHED_APK_REGEX = Regex("^FlowBench-Android-(.+?)\\.apk(?:\\.[0-9a-f]{8})?(\\.part)?$", RegexOption.IGNORE_CASE)
+private val SHA256SUMS_FILENAME_REGEX = Regex("^SHA256SUMS[0-9A-Za-z._-]*\\.txt$", RegexOption.IGNORE_CASE)
+private val SHA256SUMS_LINE_REGEX = Regex("^\\s*([0-9a-fA-F]{64})\\s+\\*?(\\S+)\\s*$")
 private val TRUSTED_DOWNLOAD_HOSTS = setOf(
     "github.com",
     "objects.githubusercontent.com",
@@ -61,6 +64,40 @@ data class GitHubReleaseDto(
     val draft: Boolean = false,
     val prerelease: Boolean = false,
     val assets: List<GitHubAssetDto> = emptyList(),
+)
+
+@Serializable
+private data class GiteeWebAttachFileDto(
+    val name: String = "",
+    @SerialName("cli_download_url") val cliDownloadUrl: String = "",
+    @SerialName("download_url") val downloadUrl: String = "",
+    val size: Long = 0L,
+)
+
+@Serializable
+private data class GiteeWebTagDto(
+    val name: String = "",
+)
+
+@Serializable
+private data class GiteeWebReleaseDetailDto(
+    val title: String = "",
+    val path: String = "",
+    val description: String = "",
+    @SerialName("is_prerelease") val isPrerelease: Boolean = false,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("attach_files") val attachFiles: List<GiteeWebAttachFileDto> = emptyList(),
+)
+
+@Serializable
+private data class GiteeWebReleaseWrapperDto(
+    val tag: GiteeWebTagDto = GiteeWebTagDto(),
+    val release: GiteeWebReleaseDetailDto = GiteeWebReleaseDetailDto(),
+)
+
+@Serializable
+private data class GiteeWebLatestResponseDto(
+    val release: GiteeWebReleaseWrapperDto? = null,
 )
 
 data class ReleaseAsset(
@@ -96,6 +133,8 @@ data class UpdateDownloadProgress(
 class UpdateVerificationException(message: String) : IOException(message)
 
 class NoPublishedReleaseException(message: String) : IOException(message)
+
+class UpdateRateLimitException(message: String) : IOException(message)
 
 fun normalizeVersion(raw: String): String = raw.trim().trimStart('v', 'V')
 
@@ -153,6 +192,27 @@ fun extractSha256Digest(rawDigest: String?): String {
     if (!text.lowercase().startsWith("sha256:")) return ""
     val hex = text.substring(7).trim().lowercase()
     return if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) hex else ""
+}
+
+fun parseSha256SumsText(text: String, fileName: String): String {
+    val target = fileName.trim().lowercase()
+    if (target.isEmpty() || text.isBlank()) return ""
+    for (line in text.lineSequence()) {
+        val m = SHA256SUMS_LINE_REGEX.matchEntire(line) ?: continue
+        val digest = m.groupValues[1].lowercase()
+        val rawName = m.groupValues[2].trim()
+        val baseName = rawName.substringAfterLast('/').substringAfterLast('\\')
+        if (rawName.equals(target, ignoreCase = true) || baseName.equals(target, ignoreCase = true)) {
+            return digest
+        }
+    }
+    return ""
+}
+
+private fun isRateLimitResponse(code: Int, remainingHeader: String?, body: String): Boolean {
+    if (code != 403 && code != 429) return false
+    if (remainingHeader?.trim() == "0") return true
+    return body.take(512).contains("rate limit", ignoreCase = true)
 }
 
 fun pickApkAsset(
@@ -248,6 +308,7 @@ class AppUpdater(
     private val apiUrl: String = GITHUB_LATEST_API_URL,
     private val latestPageUrl: String = GITHUB_LATEST_PAGE_URL,
     private val giteeApiUrl: String = GITEE_LATEST_API_URL,
+    private val giteeLatestPageUrl: String = GITEE_LATEST_PAGE_URL,
     private val userAgent: String = "FlowBench-Android",
     private val allowHttpForTests: Boolean = false,
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -278,6 +339,9 @@ class AppUpdater(
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    if (isRateLimitResponse(resp.code, resp.header("X-RateLimit-Remaining"), raw)) {
+                        throw UpdateRateLimitException("GitHub API HTTP ${resp.code} (rate limit exceeded)")
+                    }
                     throw IOException("GitHub API HTTP ${resp.code}")
                 }
                 val dto = CompanionJson.decodeFromString<GitHubReleaseDto>(raw)
@@ -338,9 +402,70 @@ class AppUpdater(
     }
 
     private fun checkGiteeLatestRelease(): ReleaseInfo {
+        val apiError: Exception = try {
+            val req = Request.Builder()
+                .url(giteeApiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", userAgent)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.code == 404) {
+                    throw NoPublishedReleaseException("Gitee mirror has no published release (HTTP 404)")
+                }
+                if (!resp.isSuccessful) {
+                    if (isRateLimitResponse(resp.code, resp.header("X-RateLimit-Remaining"), raw)) {
+                        throw UpdateRateLimitException("Gitee API HTTP ${resp.code} (rate limit exceeded)")
+                    }
+                    throw IOException("Gitee API HTTP ${resp.code}")
+                }
+                val dto = CompanionJson.decodeFromString<GitHubReleaseDto>(raw)
+                val tag = dto.tagName.trim()
+                if (tag.isEmpty() || dto.draft || dto.prerelease) {
+                    throw NoPublishedReleaseException("Gitee mirror has no published stable release")
+                }
+                val version = normalizeVersion(tag)
+                val htmlUrl = dto.htmlUrl.takeIf { it.isNotBlank() } ?: "$GITEE_RELEASES_URL/tag/$tag"
+                val asset = pickApkAsset(tag, dto.assets, allowHttpForTests, allowGitee = true)
+                return ReleaseInfo(
+                    tagName = tag,
+                    version = version,
+                    title = dto.name.ifBlank { "FlowBench Android $tag" },
+                    notes = dto.body.trim(),
+                    htmlUrl = htmlUrl,
+                    publishedAt = dto.publishedAt,
+                    asset = asset,
+                    fromChinaMirror = true,
+                )
+            }
+        } catch (exc: CancellationException) {
+            throw exc
+        } catch (exc: NoPublishedReleaseException) {
+            throw exc
+        } catch (exc: Exception) {
+            exc
+        }
+
+        // Fallback: Gitee's web /releases/latest JSON endpoint (bypasses /api/v5 403 rate limits).
+        return try {
+            checkGiteeLatestReleaseWeb()
+        } catch (exc: CancellationException) {
+            throw exc
+        } catch (exc: NoPublishedReleaseException) {
+            throw exc
+        } catch (_: Exception) {
+            throw apiError
+        }
+    }
+
+    private fun checkGiteeLatestReleaseWeb(): ReleaseInfo {
+        // X-Requested-With: XMLHttpRequest is required so Gitee returns JSON even when
+        // User-Agent contains "Android" (otherwise Gitee serves the mobile HTML page).
         val req = Request.Builder()
-            .url(giteeApiUrl)
+            .url(giteeLatestPageUrl)
             .header("Accept", "application/json")
+            .header("X-Requested-With", "XMLHttpRequest")
             .header("User-Agent", userAgent)
             .get()
             .build()
@@ -350,30 +475,116 @@ class AppUpdater(
                 throw NoPublishedReleaseException("Gitee mirror has no published release (HTTP 404)")
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gitee API HTTP ${resp.code}")
+                if (isRateLimitResponse(resp.code, resp.header("X-RateLimit-Remaining"), raw)) {
+                    throw UpdateRateLimitException("Gitee web HTTP ${resp.code} (rate limit exceeded)")
+                }
+                throw IOException("Gitee web HTTP ${resp.code}")
             }
-            val dto = CompanionJson.decodeFromString<GitHubReleaseDto>(raw)
-            val tag = dto.tagName.trim()
-            if (tag.isEmpty() || dto.draft || dto.prerelease) {
-                throw NoPublishedReleaseException("Gitee mirror has no published stable release")
+
+            val finalUrl = resp.request.url.toString()
+            val urlTag = extractTagFromLatestUrl(finalUrl)
+            val parsedWrapper = try {
+                if (raw.trimStart().startsWith("{")) {
+                    CompanionJson.decodeFromString<GiteeWebLatestResponseDto>(raw).release
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
             }
-            val version = normalizeVersion(tag)
-            val htmlUrl = dto.htmlUrl.takeIf { it.isNotBlank() } ?: "$GITEE_RELEASES_URL/tag/$tag"
-            val asset = pickApkAsset(tag, dto.assets, allowHttpForTests, allowGitee = true)
+
+            if (parsedWrapper != null) {
+                val detail = parsedWrapper.release
+                if (detail.isPrerelease) {
+                    throw NoPublishedReleaseException("Gitee mirror has no published stable release")
+                }
+                val tag = parsedWrapper.tag.name.trim().ifBlank { urlTag.orEmpty() }
+                if (tag.isEmpty()) {
+                    throw NoPublishedReleaseException("Gitee mirror has no published release")
+                }
+                val htmlUrl = detail.path.trim()
+                    .takeIf { it.startsWith("/") }
+                    ?.let { "https://gitee.com$it" }
+                    ?: finalUrl.takeIf { urlTag != null }
+                    ?: "$GITEE_RELEASES_URL/tag/$tag"
+
+                var sha256SumsUrl: String? = null
+                val normalizedAssets = detail.attachFiles.mapNotNull { file ->
+                    val name = file.name.trim()
+                    val dlUrl = file.cliDownloadUrl.trim().ifBlank {
+                        val rel = file.downloadUrl.trim()
+                        if (rel.startsWith("/")) "https://gitee.com$rel" else rel
+                    }
+                    if (name.isEmpty() || dlUrl.isEmpty()) return@mapNotNull null
+                    if (sha256SumsUrl == null &&
+                        SHA256SUMS_FILENAME_REGEX.matches(name) &&
+                        isTrustedDownloadUrl(dlUrl, allowHttpForTests, allowGitee = true)
+                    ) {
+                        sha256SumsUrl = dlUrl
+                    }
+                    GitHubAssetDto(
+                        name = name,
+                        browserDownloadUrl = dlUrl,
+                        size = file.size.coerceAtLeast(0L),
+                    )
+                }
+
+                var asset = pickApkAsset(tag, normalizedAssets, allowHttpForTests, allowGitee = true)
+                if (asset != null && asset.sha256.isBlank() && sha256SumsUrl != null) {
+                    val digest = fetchSha256FromSumsUrl(sha256SumsUrl!!, asset.name)
+                    if (digest.isNotEmpty()) {
+                        asset = asset.copy(sha256 = digest)
+                    }
+                }
+                return ReleaseInfo(
+                    tagName = tag,
+                    version = normalizeVersion(tag),
+                    title = detail.title.ifBlank { "FlowBench Android $tag" },
+                    notes = detail.description.trim(),
+                    htmlUrl = htmlUrl,
+                    publishedAt = detail.createdAt,
+                    asset = asset,
+                    fromChinaMirror = true,
+                )
+            }
+
+            // Secondary fallback if Gitee returned an HTML redirect page instead of JSON.
+            val tag = urlTag ?: throw NoPublishedReleaseException("Gitee mirror has no published release")
+            val fallbackAsset = probeFallbackApkAsset(finalUrl, tag, allowGitee = true)
             return ReleaseInfo(
                 tagName = tag,
-                version = version,
-                title = dto.name.ifBlank { "FlowBench Android $tag" },
-                notes = dto.body.trim(),
-                htmlUrl = htmlUrl,
-                publishedAt = dto.publishedAt,
-                asset = asset,
+                version = normalizeVersion(tag),
+                title = "FlowBench Android $tag",
+                notes = "",
+                htmlUrl = finalUrl,
+                publishedAt = "",
+                asset = fallbackAsset,
                 fromChinaMirror = true,
             )
         }
     }
 
-    private fun probeFallbackApkAsset(tagPageUrl: String, tag: String): ReleaseAsset? {
+    private fun fetchSha256FromSumsUrl(sumsUrl: String, fileName: String): String {
+        return try {
+            val req = Request.Builder()
+                .url(sumsUrl)
+                .header("User-Agent", userAgent)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) ""
+                else parseSha256SumsText(resp.body?.string().orEmpty(), fileName)
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun probeFallbackApkAsset(
+        tagPageUrl: String,
+        tag: String,
+        allowGitee: Boolean = false,
+    ): ReleaseAsset? {
         val base = tagPageUrl.substringBefore("/releases/tag/")
         if (base == tagPageUrl) return null
         val norm = normalizeVersion(tag)
@@ -384,7 +595,7 @@ class AppUpdater(
         ).distinct()
         for (fileName in candidates) {
             val candidateUrl = "$base/releases/download/$tag/$fileName"
-            if (!isTrustedDownloadUrl(candidateUrl, allowHttpForTests)) continue
+            if (!isTrustedDownloadUrl(candidateUrl, allowHttpForTests, allowGitee = allowGitee)) continue
             val found = try {
                 val req = Request.Builder()
                     .url(candidateUrl)
@@ -406,7 +617,17 @@ class AppUpdater(
             } catch (_: Exception) {
                 null
             }
-            if (found != null) return found
+            if (found != null) {
+                val sumsCandidates = listOf("SHA256SUMS.txt", "SHA256SUMS-$norm.txt").distinct()
+                var digest = ""
+                for (sumsName in sumsCandidates) {
+                    val sumsUrl = "$base/releases/download/$tag/$sumsName"
+                    if (!isTrustedDownloadUrl(sumsUrl, allowHttpForTests, allowGitee = allowGitee)) continue
+                    digest = fetchSha256FromSumsUrl(sumsUrl, fileName)
+                    if (digest.isNotEmpty()) break
+                }
+                return if (digest.isNotEmpty()) found.copy(sha256 = digest) else found
+            }
         }
         return null
     }

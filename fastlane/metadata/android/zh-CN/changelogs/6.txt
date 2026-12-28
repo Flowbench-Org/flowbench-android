@@ -1,0 +1,2 @@
+- 修复中国大陆镜像（Gitee）检查更新触发 API 403 限流失败的问题：自动回退解析 Gitee 网页版最新发行版 JSON、Markdown 更新日志与 SHA256SUMS 校验值
+- 细化 GitHub 与 Gitee 限流错误提示，并补充 GitHub 网页回退路径的 SHA-256 校验支持

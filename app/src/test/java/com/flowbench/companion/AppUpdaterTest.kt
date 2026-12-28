@@ -5,6 +5,7 @@ import com.flowbench.companion.data.GITEE_RELEASES_URL
 import com.flowbench.companion.data.GitHubAssetDto
 import com.flowbench.companion.data.NoPublishedReleaseException
 import com.flowbench.companion.data.UpdateDownloadProgress
+import com.flowbench.companion.data.UpdateRateLimitException
 import com.flowbench.companion.data.UpdateVerificationException
 import com.flowbench.companion.data.cleanupOldUpdates
 import com.flowbench.companion.data.computeFileSha256
@@ -12,6 +13,7 @@ import com.flowbench.companion.data.extractSha256Digest
 import com.flowbench.companion.data.extractTagFromLatestUrl
 import com.flowbench.companion.data.isNewerVersion
 import com.flowbench.companion.data.isTrustedDownloadUrl
+import com.flowbench.companion.data.parseSha256SumsText
 import com.flowbench.companion.data.pickApkAsset
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.Dispatcher
@@ -338,6 +340,124 @@ class AppUpdaterTest {
         }
         assertNotNull(noReleaseErr)
         assertEquals(0, githubHits)
+    }
+
+    @Test
+    fun giteeMirror_fallsBackToWebJsonAndSha256SumsWhenApiRateLimited() = runTest {
+        val apkBytes = "FAKE-GITEE-WEB-APK-v1.0.6".repeat(200).toByteArray()
+        val expectedHash = sha256Hex(apkBytes)
+        val apkDlUrl = server.url("/flowbench-org/flowbench-android/releases/download/v1.0.6/FlowBench-Android-v1.0.6.apk").toString()
+        val sumsDlUrl = server.url("/flowbench-org/flowbench-android/releases/download/v1.0.6/SHA256SUMS.txt").toString()
+        var webAcceptHeader: String? = null
+        var webXhrHeader: String? = null
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/gitee/api/latest" -> MockResponse()
+                        .setResponseCode(403)
+                        .setBody("403 Forbidden (Rate Limit Exceeded)")
+                    "/flowbench-org/flowbench-android/releases/latest" -> {
+                        webAcceptHeader = request.getHeader("Accept")
+                        webXhrHeader = request.getHeader("X-Requested-With")
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json; charset=utf-8")
+                            .setBody(
+                                """{
+                                    "release": {
+                                        "tag": {"name": "v1.0.6"},
+                                        "release": {
+                                            "title": "FlowBench Android v1.0.6",
+                                            "path": "/flowbench-org/flowbench-android/releases/tag/v1.0.6",
+                                            "is_prerelease": false,
+                                            "created_at": "2026-12-28T08:00:00+08:00",
+                                            "description": "## 更新内容\n- Gitee 网页回退支持",
+                                            "attach_files": [
+                                                {"name": "FlowBench-Android-v1.0.6.apk", "cli_download_url": "$apkDlUrl"},
+                                                {"name": "SHA256SUMS.txt", "cli_download_url": "$sumsDlUrl"}
+                                            ]
+                                        }
+                                    }
+                                }"""
+                            )
+                    }
+                    "/flowbench-org/flowbench-android/releases/download/v1.0.6/SHA256SUMS.txt" ->
+                        MockResponse().setBody("$expectedHash  FlowBench-Android-v1.0.6.apk\n")
+                    "/flowbench-org/flowbench-android/releases/download/v1.0.6/FlowBench-Android-v1.0.6.apk" ->
+                        MockResponse().setBody(Buffer().write(apkBytes))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val updater = AppUpdater(
+            apiUrl = server.url("/github/latest").toString(),
+            latestPageUrl = server.url("/github/page").toString(),
+            giteeApiUrl = server.url("/gitee/api/latest").toString(),
+            giteeLatestPageUrl = server.url("/flowbench-org/flowbench-android/releases/latest").toString(),
+            allowHttpForTests = true,
+        )
+
+        val info = updater.checkLatestRelease(useChinaMirror = true)
+        assertEquals("application/json", webAcceptHeader)
+        assertEquals("XMLHttpRequest", webXhrHeader)
+        assertTrue(info.fromChinaMirror)
+        assertEquals("v1.0.6", info.tagName)
+        assertEquals("1.0.6", info.version)
+        assertEquals("FlowBench Android v1.0.6", info.title)
+        assertEquals("$GITEE_RELEASES_URL/tag/v1.0.6", info.htmlUrl)
+        assertTrue(info.notes.contains("Gitee 网页回退支持"))
+        assertNotNull(info.asset)
+        assertEquals("FlowBench-Android-v1.0.6.apk", info.asset!!.name)
+        assertEquals(expectedHash, info.asset!!.sha256)
+
+        val downloaded = updater.downloadApk(info, tempDir)
+        assertEquals(expectedHash, computeFileSha256(downloaded))
+    }
+
+    @Test
+    fun giteeMirror_throwsRateLimitExceptionWhenBothApiAndWebFailAfter403() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/gitee/api/latest" -> MockResponse()
+                        .setResponseCode(403)
+                        .setBody("403 Forbidden (Rate Limit Exceeded)")
+                    "/gitee/web/latest" -> MockResponse().setResponseCode(503)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val updater = AppUpdater(
+            apiUrl = server.url("/github/latest").toString(),
+            latestPageUrl = server.url("/github/page").toString(),
+            giteeApiUrl = server.url("/gitee/api/latest").toString(),
+            giteeLatestPageUrl = server.url("/gitee/web/latest").toString(),
+            allowHttpForTests = true,
+        )
+
+        var caught: UpdateRateLimitException? = null
+        try {
+            updater.checkLatestRelease(useChinaMirror = true)
+        } catch (exc: UpdateRateLimitException) {
+            caught = exc
+        }
+        assertNotNull(caught)
+    }
+
+    @Test
+    fun parseSha256SumsText_extractsMatchingDigest() {
+        val h1 = "a".repeat(64)
+        val h2 = "b".repeat(64)
+        val sums = """
+            $h1  FlowBench-Android-v1.0.4.apk
+            $h2 *dist/FlowBench-Android-v1.0.5.apk
+        """.trimIndent()
+        assertEquals(h1, parseSha256SumsText(sums, "FlowBench-Android-v1.0.4.apk"))
+        assertEquals(h2, parseSha256SumsText(sums, "FlowBench-Android-v1.0.5.apk"))
+        assertEquals("", parseSha256SumsText(sums, "missing.apk"))
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

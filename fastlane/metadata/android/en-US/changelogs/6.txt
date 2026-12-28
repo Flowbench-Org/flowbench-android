@@ -1,0 +1,2 @@
+- Fixed Mainland China mirror (Gitee) update checks failing on API 403 rate limits by falling back to Gitee's web latest-release JSON, Markdown release notes, and SHA256SUMS verification
+- Improved rate-limit error messages for both GitHub and Gitee, and added SHA-256 checksum lookup for GitHub web fallback downloads
