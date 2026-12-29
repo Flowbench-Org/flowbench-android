@@ -6,12 +6,14 @@ import com.flowbench.companion.plugins.GITEE_PLUGIN_MARKET_RAW_BASE
 import com.flowbench.companion.plugins.GITEE_PLUGIN_MARKET_RAW_URL
 import com.flowbench.companion.plugins.MarketIndexDto
 import com.flowbench.companion.plugins.MarketPluginEntry
+import com.flowbench.companion.plugins.PluginIconSpec
 import com.flowbench.companion.plugins.PluginManager
 import com.flowbench.companion.plugins.PluginMarketClient
 import com.flowbench.companion.plugins.PluginVerificationException
 import com.flowbench.companion.plugins.computeBytesSha256
 import com.flowbench.companion.plugins.isAllowedPluginDownloadUrl
 import com.flowbench.companion.plugins.mergeMarketAndStarterPlugins
+import com.flowbench.companion.plugins.parsePluginIconSpec
 import com.flowbench.companion.ui.i18n.AppStrings
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.Dispatcher
@@ -148,6 +150,28 @@ class PluginMarketTest {
         assertEquals("1.2.0", mergedNewer.first().version)
         assertEquals("", mergedNewer.first().bundledAssetPath)
 
+        // Same version but mismatched SHA-256 must never pair remote checksum with local bundled asset
+        val newerDateStarter = starter.copy(
+            version = "1.1.0",
+            date = "2026-12-29",
+            icon = "data:image/png;base64,AAAA",
+            sha256 = "a".repeat(64),
+        )
+        val staleRemoteSameVer = sameRemote.copy(
+            version = "1.1.0",
+            date = "2026-12-26",
+            icon = "language",
+            sha256 = "b".repeat(64),
+        )
+        val preferNewerStarter = mergeMarketAndStarterPlugins(listOf(staleRemoteSameVer), listOf(newerDateStarter))
+        assertEquals("a".repeat(64), preferNewerStarter.first().sha256)
+        assertEquals("starter_plugins/quick_notes.html", preferNewerStarter.first().bundledAssetPath)
+
+        val newerRemoteSameVer = staleRemoteSameVer.copy(date = "2026-12-30")
+        val downloadRemoteOnMismatch = mergeMarketAndStarterPlugins(listOf(newerRemoteSameVer), listOf(newerDateStarter))
+        assertEquals("b".repeat(64), downloadRemoteOnMismatch.first().sha256)
+        assertEquals("", downloadRemoteOnMismatch.first().bundledAssetPath)
+
         assertTrue(isAllowedPluginDownloadUrl("https://cdn.jsdelivr.net/gh/Flowbench-Org/flowbench-android@main/marketplace/a.html"))
         assertFalse(isAllowedPluginDownloadUrl("http://example.com/a.html"))
     }
@@ -195,6 +219,25 @@ class PluginMarketTest {
         assertEquals("Серверы", ruStrings.l("服务器", "Servers"))
         assertEquals("Сервер", ruStrings.l("服务器", "Server"))
         assertEquals("Установлено (6)", ruStrings.l("已安装 (6)", "Installed (6)"))
+
+        val koPack = pluginMgr.getPlugin("korean")!!.i18nData!!
+        val koStrings = AppStrings(isZh = true, i18nPack = koPack)
+        assertEquals("개요", koStrings.l("概览", "Overview"))
+        assertEquals("플러그인", koStrings.l("插件", "Plugins"))
+        assertEquals("앱 아이콘", koStrings.l("应用图标", "App icon"))
+        assertEquals("설치됨 (7)", koStrings.l("已安装 (7)", "Installed (7)"))
+
+        // Verify all 4 official language packs carry valid inline PNG flag icons
+        for (langId in listOf("zh_tw", "japanese", "russian", "korean")) {
+            val marketEntry = index.plugins.first { it.id == langId }
+            val marketIcon = parsePluginIconSpec(marketEntry.icon, allowLocalFile = false)
+            assertTrue("Expected inline PNG icon in plugins-index for $langId", marketIcon is PluginIconSpec.InlineImage)
+            val marketBytes = (marketIcon as PluginIconSpec.InlineImage).bytes
+            assertTrue("Expected PNG magic header for $langId", marketBytes.size > 8 && marketBytes[0] == 0x89.toByte() && marketBytes[1] == 0x50.toByte())
+
+            val installedIcon = parsePluginIconSpec(pluginMgr.getPlugin(langId)!!.manifest.icon)
+            assertEquals("Manifest icon should match marketplace index icon for $langId", marketIcon, installedIcon)
+        }
     }
 
     @Test

@@ -12,6 +12,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.LinearEasing
@@ -339,9 +340,23 @@ private fun CameraQrPreview(
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanned = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundUseCases by remember { mutableStateOf<Array<UseCase>>(emptyArray()) }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
+            val provider = boundProvider
+            val useCases = boundUseCases
+            if (provider != null && useCases.isNotEmpty()) {
+                try {
+                    provider.unbind(*useCases)
+                } catch (_: Exception) {
+                }
+            }
+            boundProvider = null
+            boundUseCases = emptyArray()
             executor.shutdown()
         }
     }
@@ -350,10 +365,12 @@ private fun CameraQrPreview(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             val previewView = PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 scaleType = PreviewView.ScaleType.FILL_CENTER
             }
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener({
+                if (disposed.get()) return@addListener
                 try {
                     val provider = providerFuture.get()
                     val preview = Preview.Builder().build().also {
@@ -391,6 +408,8 @@ private fun CameraQrPreview(
                         preview,
                         analysis,
                     )
+                    boundProvider = provider
+                    boundUseCases = arrayOf(preview, analysis)
                     camera.cameraControl.enableTorch(torchEnabled)
                     onCameraReady(camera)
                 } catch (_: Exception) {

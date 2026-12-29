@@ -1,11 +1,14 @@
 package com.flowbench.companion
 
+import com.flowbench.companion.plugins.MAX_PLUGIN_ICON_BYTES
 import com.flowbench.companion.plugins.PluginException
+import com.flowbench.companion.plugins.PluginIconSpec
 import com.flowbench.companion.plugins.PluginManager
 import com.flowbench.companion.plugins.PluginPermission
 import com.flowbench.companion.plugins.PluginType
 import com.flowbench.companion.plugins.isValidPluginId
 import com.flowbench.companion.plugins.normalizeSafeRelativePath
+import com.flowbench.companion.plugins.parsePluginIconSpec
 import com.flowbench.companion.ui.i18n.AppStrings
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,6 +24,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -201,6 +205,84 @@ class PluginManagerTest {
             assertTrue(exc.message.orEmpty().contains("Unsafe file path", ignoreCase = true))
         }
         assertFalse(File(tempDir, "escaped.txt").exists())
+    }
+
+    @Test
+    fun parsePluginIconSpec_supportsPresetsEmojiDataUriAndLocalPathsSafely() {
+        assertEquals(PluginIconSpec.Preset("code"), parsePluginIconSpec("Code"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("   "))
+        assertEquals(PluginIconSpec.Emoji("🚀"), parsePluginIconSpec("🚀"))
+        assertEquals(PluginIconSpec.Emoji("🇰🇷"), parsePluginIconSpec("🇰🇷"))
+
+        val sampleBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val b64 = Base64.getEncoder().encodeToString(sampleBytes)
+        val parsedInline = parsePluginIconSpec("data:image/png;base64,$b64")
+        assertTrue(parsedInline is PluginIconSpec.InlineImage)
+        assertTrue((parsedInline as PluginIconSpec.InlineImage).bytes.contentEquals(sampleBytes))
+
+        assertEquals(PluginIconSpec.LocalFile("assets/icon.png"), parsePluginIconSpec("assets/icon.png"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("assets/icon.png", allowLocalFile = false))
+
+        // Unsafe / disallowed formats must cleanly fall back to Preset("")
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("https://evil.example/icon.png"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("http://127.0.0.1/icon.png"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("file:///etc/passwd"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("data:image/png;base64,!!!not-base64!!!"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("../escape.png"))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("/absolute/icon.png"))
+
+        val oversizedB64 = Base64.getEncoder().encodeToString(ByteArray(MAX_PLUGIN_ICON_BYTES + 16))
+        assertEquals(PluginIconSpec.Preset(""), parsePluginIconSpec("data:image/png;base64,$oversizedB64"))
+    }
+
+    @Test
+    fun importZipPlugin_resolvesPackagedCustomIconAndRejectsOversizedIcon() {
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val zipWithIcon = buildZipBytes(
+            mapOf(
+                "manifest.json" to """
+                    {
+                      "api_version": 1,
+                      "id": "custom_icon_pkg",
+                      "type": "page",
+                      "name": "Custom Icon",
+                      "version": "1.0.0",
+                      "entry": "index.html",
+                      "icon": "assets/icon.png"
+                    }
+                """.trimIndent().toByteArray(),
+                "index.html" to "<html><body>ok</body></html>".toByteArray(),
+                "assets/icon.png" to fakePng,
+            )
+        )
+
+        val installed = manager.importFromBytes("custom_icon.fbplugin", zipWithIcon)
+        assertTrue(installed.isReady)
+        assertNotNull(installed.iconFile)
+        assertEquals("icon.png", installed.iconFile!!.name)
+        assertTrue(installed.iconFile!!.readBytes().contentEquals(fakePng))
+
+        val zipOversizedIcon = buildZipBytes(
+            mapOf(
+                "manifest.json" to """
+                    {
+                      "api_version": 1,
+                      "id": "oversized_icon_pkg",
+                      "type": "page",
+                      "name": "Oversized Icon",
+                      "version": "1.0.0",
+                      "entry": "index.html",
+                      "icon": "big.png"
+                    }
+                """.trimIndent().toByteArray(),
+                "index.html" to "<html><body>ok</body></html>".toByteArray(),
+                "big.png" to ByteArray(MAX_PLUGIN_ICON_BYTES + 64),
+            )
+        )
+        val oversizedInstalled = manager.importFromBytes("oversized.fbplugin", zipOversizedIcon)
+        assertTrue(oversizedInstalled.isReady)
+        assertNull(oversizedInstalled.iconFile)
     }
 
     private fun buildZipBytes(files: Map<String, ByteArray>): ByteArray {

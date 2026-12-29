@@ -1,0 +1,4 @@
+- Fixed underlying settings or dashboard screens briefly flashing through during Setup Wizard transitions to and from Manual Entry, and improved QR scanner exit preview and camera cleanup
+- Added an App Icon picker in Settings (System / Light / Dark) using borderless transparent light and dark FlowBench logos with dynamic launcher alias switching
+- Added an official Korean (한국어) language pack bundled in the Plugin Marketplace for one-tap installation
+- Added custom plugin icon support for the manifest `icon` field: Emoji, offline Base64 raster data URIs (PNG/WebP/JPEG), and packaged local image paths alongside built-in presets

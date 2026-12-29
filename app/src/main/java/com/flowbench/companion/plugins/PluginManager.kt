@@ -379,6 +379,8 @@ class PluginManager(
             val manifest = if (rawManifest.id.isBlank()) rawManifest.copy(id = dir.name) else rawManifest
             validateManifestForInstall(manifest)
 
+            val iconFile = resolvePluginIconFile(dir, manifest.icon)
+
             when (manifest.pluginType) {
                 PluginType.PAGE -> {
                     val safeEntry = normalizeSafeRelativePath(manifest.entry)
@@ -393,6 +395,7 @@ class PluginManager(
                         enabled = reg.enabled,
                         installDir = dir,
                         entryFile = entryFile,
+                        iconFile = iconFile,
                         source = reg.source,
                         installedAtMs = reg.installedAtMs,
                     )
@@ -408,6 +411,7 @@ class PluginManager(
                         enabled = reg.enabled,
                         installDir = dir,
                         entryFile = null,
+                        iconFile = iconFile,
                         source = reg.source,
                         installedAtMs = reg.installedAtMs,
                         i18nData = i18nData,
@@ -425,6 +429,16 @@ class PluginManager(
                 error = exc.message ?: "Failed to load plugin",
             )
         }
+    }
+
+    private fun resolvePluginIconFile(dir: File, rawIcon: String): File? {
+        val local = parsePluginIconSpec(rawIcon, allowLocalFile = true) as? PluginIconSpec.LocalFile
+            ?: return null
+        val file = resolveChildFile(dir, local.relativePath) ?: return null
+        if (!file.isFile) return null
+        val size = file.length()
+        if (size <= 0L || size > MAX_PLUGIN_ICON_BYTES) return null
+        return file
     }
 
     private fun loadI18nData(dir: File, manifest: PluginManifest): I18nPackData {

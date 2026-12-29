@@ -36,6 +36,16 @@ enum class AppLanguage(val key: String) {
     }
 }
 
+enum class AppIconStyle(val key: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromKey(key: String?): AppIconStyle = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
 class CompanionStorage(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
         "flowbench_companion_prefs",
@@ -94,6 +104,12 @@ class CompanionStorage(context: Context) {
 
     fun setLanguage(lang: AppLanguage) {
         prefs.edit().putString(KEY_LANGUAGE, lang.key).apply()
+    }
+
+    fun getAppIcon(): AppIconStyle = AppIconStyle.fromKey(prefs.getString(KEY_APP_ICON, null))
+
+    fun setAppIcon(style: AppIconStyle) {
+        prefs.edit().putString(KEY_APP_ICON, style.key).apply()
     }
 
     fun getPollIntervalMs(): Long = prefs.getLong(KEY_POLL_INTERVAL_MS, 1500L).coerceIn(1000L, 10000L)
@@ -161,6 +177,7 @@ class CompanionStorage(context: Context) {
         private const val KEY_THEME_COLOR = "theme_color"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
         private const val KEY_LANGUAGE = "language"
+        private const val KEY_APP_ICON = "app_icon"
         private const val KEY_POLL_INTERVAL_MS = "poll_interval_ms"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
         private const val KEY_CHINA_MIRROR = "china_mirror"

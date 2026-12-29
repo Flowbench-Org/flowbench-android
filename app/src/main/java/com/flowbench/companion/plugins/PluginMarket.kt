@@ -78,9 +78,11 @@ fun mergeMarketAndStarterPlugins(
             when {
                 isNewerVersion(item.version, existing.version) -> item
                 isNewerVersion(existing.version, item.version) -> existing
-                else -> item.copy(
+                item.sha256.equals(existing.sha256, ignoreCase = true) -> item.copy(
                     bundledAssetPath = existing.bundledAssetPath,
                 )
+                existing.date > item.date -> existing
+                else -> item.copy(bundledAssetPath = "")
             }
         } else {
             item

@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flowbench.companion.BuildConfig
 import com.flowbench.companion.data.ApkInstaller
+import com.flowbench.companion.data.AppIconManager
+import com.flowbench.companion.data.AppIconStyle
 import com.flowbench.companion.data.AppLanguage
 import com.flowbench.companion.data.AppUpdater
 import com.flowbench.companion.data.CandidateHost
@@ -166,6 +168,7 @@ data class AppUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themeColor: ThemeColor = ThemeColor.BLUE,
     val dynamicColor: Boolean = true,
+    val appIcon: AppIconStyle = AppIconStyle.SYSTEM,
     val language: AppLanguage = AppLanguage.AUTO,
     val chinaMirror: Boolean = false,
     val pollIntervalMs: Long = 1500L,
@@ -309,6 +312,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             themeMode = storage.getThemeMode(),
             themeColor = storage.getThemeColor(),
             dynamicColor = storage.isDynamicColorEnabled(),
+            appIcon = AppIconManager.getCurrentIcon(app, fallback = storage.getAppIcon()),
             language = storage.getLanguage(),
             chinaMirror = storage.isChinaMirrorEnabled(),
             pollIntervalMs = storage.getPollIntervalMs(),
@@ -473,6 +477,31 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDynamicColor(enabled: Boolean) {
         storage.setDynamicColorEnabled(enabled)
         _uiState.update { it.copy(dynamicColor = enabled) }
+    }
+
+    fun setAppIcon(style: AppIconStyle) {
+        if (_uiState.value.appIcon == style) return
+        val s = currentStrings()
+        try {
+            AppIconManager.applyIcon(getApplication(), style)
+            storage.setAppIcon(style)
+            _uiState.update { it.copy(appIcon = style) }
+            val label = when (style) {
+                AppIconStyle.SYSTEM -> s.l("跟随系统", "System")
+                AppIconStyle.LIGHT -> s.l("浅色", "Light")
+                AppIconStyle.DARK -> s.l("深色", "Dark")
+            }
+            _messages.tryEmit(
+                s.l(
+                    "应用图标已切换为「$label」，返回桌面后生效",
+                    "App icon changed to “$label”. Return to the home screen to see it.",
+                )
+            )
+        } catch (_: Exception) {
+            _messages.tryEmit(
+                s.l("切换应用图标失败，请稍后重试", "Failed to switch app icon. Please try again.")
+            )
+        }
     }
 
     fun setLanguage(lang: AppLanguage) {

@@ -398,6 +398,7 @@ private fun FlowBenchCompanionApp(viewModel: FlowBenchViewModel) {
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetThemeColor = viewModel::setThemeColor,
                 onSetDynamicColor = viewModel::setDynamicColor,
+                onSetAppIcon = viewModel::setAppIcon,
                 onSetLanguage = viewModel::setLanguage,
                 onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
                 onSetLiveStatusNotificationEnabled = viewModel::setLiveStatusNotificationEnabled,

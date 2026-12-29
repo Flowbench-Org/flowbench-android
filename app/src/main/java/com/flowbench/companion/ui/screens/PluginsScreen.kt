@@ -1,9 +1,11 @@
 package com.flowbench.companion.ui.screens
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -69,25 +71,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.flowbench.companion.data.isNewerVersion
 import com.flowbench.companion.plugins.InstalledPlugin
+import com.flowbench.companion.plugins.MAX_PLUGIN_ICON_BYTES
+import com.flowbench.companion.plugins.MAX_PLUGIN_ICON_DECODE_PX
 import com.flowbench.companion.plugins.MarketPluginEntry
+import com.flowbench.companion.plugins.PluginIconSpec
 import com.flowbench.companion.plugins.PluginPermission
 import com.flowbench.companion.plugins.PluginType
+import com.flowbench.companion.plugins.parsePluginIconSpec
 import com.flowbench.companion.ui.components.ExpressiveSegmentedRow
 import com.flowbench.companion.ui.components.SectionCard
 import com.flowbench.companion.ui.components.StatusPill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import com.flowbench.companion.ui.i18n.AppStrings
 import com.flowbench.companion.ui.i18n.LocalAppStrings
 import com.flowbench.companion.ui.theme.LocalSemanticColors
@@ -667,27 +682,21 @@ private fun InstalledPluginCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (plugin.enabled && plugin.isReady) {
+                PluginIconBadge(
+                    icon = m.icon,
+                    type = m.pluginType,
+                    iconFile = plugin.iconFile,
+                    containerColor = if (plugin.enabled && plugin.isReady) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = resolvePluginIcon(m.icon, m.pluginType),
-                            contentDescription = null,
-                            tint = if (plugin.enabled && plugin.isReady) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
+                    contentColor = if (plugin.enabled && plugin.isReady) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -821,19 +830,13 @@ private fun MarketPluginCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = resolvePluginIcon(entry.icon, entry.pluginType),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
+                PluginIconBadge(
+                    icon = entry.icon,
+                    type = entry.pluginType,
+                    iconFile = installed?.iconFile,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -967,6 +970,115 @@ private fun MarketPluginCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PluginIconBadge(
+    icon: String,
+    type: PluginType,
+    iconFile: File?,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    val spec = remember(icon, iconFile?.absolutePath) {
+        parsePluginIconSpec(icon, allowLocalFile = iconFile != null)
+    }
+    val customBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = spec,
+        key2 = iconFile?.absolutePath,
+    ) {
+        value = when (spec) {
+            is PluginIconSpec.InlineImage -> withContext(Dispatchers.IO) {
+                decodeSafePluginIconBytes(spec.bytes)
+            }
+
+            is PluginIconSpec.LocalFile -> if (iconFile != null) {
+                withContext(Dispatchers.IO) {
+                    decodeSafePluginIconFile(iconFile)
+                }
+            } else {
+                null
+            }
+
+            else -> null
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        modifier = Modifier.size(44.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            val bmp = customBitmap
+            when {
+                bmp != null -> {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp),
+                    )
+                }
+
+                spec is PluginIconSpec.Emoji -> {
+                    Text(
+                        text = spec.text,
+                        fontSize = 22.sp,
+                        maxLines = 1,
+                    )
+                }
+
+                else -> {
+                    Icon(
+                        imageVector = resolvePluginIcon(
+                            iconName = (spec as? PluginIconSpec.Preset)?.name ?: "",
+                            type = type,
+                        ),
+                        contentDescription = null,
+                        tint = contentColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun decodeSafePluginIconFile(file: File): ImageBitmap? {
+    return try {
+        if (!file.isFile) return null
+        val size = file.length()
+        if (size <= 0L || size > MAX_PLUGIN_ICON_BYTES) return null
+        decodeSafePluginIconBytes(file.readBytes())
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun decodeSafePluginIconBytes(bytes: ByteArray): ImageBitmap? {
+    if (bytes.isEmpty() || bytes.size > MAX_PLUGIN_ICON_BYTES) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return null
+
+        var sample = 1
+        while ((w / sample) > MAX_PLUGIN_ICON_DECODE_PX * 2 || (h / sample) > MAX_PLUGIN_ICON_DECODE_PX * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inMutable = false
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    } catch (_: Exception) {
+        null
     }
 }
 

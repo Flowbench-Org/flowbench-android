@@ -76,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -88,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flowbench.companion.BuildConfig
 import com.flowbench.companion.R
+import com.flowbench.companion.data.AppIconStyle
 import com.flowbench.companion.data.AppLanguage
 import com.flowbench.companion.data.PairedComputer
 import com.flowbench.companion.data.ThemeColor
@@ -119,6 +122,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetThemeColor: (ThemeColor) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
+    onSetAppIcon: (AppIconStyle) -> Unit = {},
     onSetLanguage: (AppLanguage) -> Unit,
     onSetNotificationsEnabled: (Boolean) -> Unit = {},
     onSetLiveStatusNotificationEnabled: (Boolean) -> Unit = {},
@@ -677,6 +681,12 @@ fun SettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                        AppIconPicker(
+                            selected = state.appIcon,
+                            onSelect = onSetAppIcon,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                         val langs = listOf(
                             AppLanguage.AUTO to s.l("跟随系统", "Auto"),
                             AppLanguage.ZH to "简体中文",
@@ -1171,6 +1181,160 @@ private fun ThemeColorPicker(selected: ThemeColor?, onSelect: (ThemeColor) -> Un
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onPrimary)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconPicker(
+    selected: AppIconStyle,
+    onSelect: (AppIconStyle) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    fun label(style: AppIconStyle) = when (style) {
+        AppIconStyle.SYSTEM -> s.l("跟随系统", "System")
+        AppIconStyle.LIGHT -> s.l("浅色", "Light")
+        AppIconStyle.DARK -> s.l("深色", "Dark")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(s.l("应用图标", "App icon"), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = label(selected),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AppIconStyle.entries.forEach { style ->
+                val checked = style == selected
+                val name = label(style)
+                val borderColor = if (checked) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                }
+                val containerColor = if (checked) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(containerColor)
+                        .border(if (checked) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
+                        .selectable(
+                            selected = checked,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(style) },
+                        )
+                        .semantics { contentDescription = name }
+                        .padding(vertical = 10.dp, horizontal = 6.dp),
+                ) {
+                    if (checked) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(16.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppIconPreviewBadge(style = style)
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (checked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = s.l(
+                "切换后桌面图标可能需要几秒刷新，部分桌面需返回主屏幕生效",
+                "The home screen icon may take a few seconds to refresh after switching.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun AppIconPreviewBadge(style: AppIconStyle) {
+    Box(
+        modifier = Modifier.size(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (style) {
+            AppIconStyle.LIGHT -> {
+                Image(
+                    painter = painterResource(id = R.drawable.flowbench_logo),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                )
+            }
+
+            AppIconStyle.DARK -> {
+                Image(
+                    painter = painterResource(id = R.drawable.flowbench_logo_dark),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                )
+            }
+
+            AppIconStyle.SYSTEM -> {
+                Image(
+                    painter = painterResource(id = R.drawable.flowbench_logo),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(right = size.width / 2f) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        .padding(4.dp),
+                )
+                Image(
+                    painter = painterResource(id = R.drawable.flowbench_logo_dark),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(left = size.width / 2f) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        .padding(4.dp),
+                )
             }
         }
     }

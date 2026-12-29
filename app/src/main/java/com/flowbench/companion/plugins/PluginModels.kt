@@ -18,11 +18,21 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.util.Base64
 
 const val PLUGIN_API_VERSION = 1
+const val MAX_PLUGIN_ICON_BYTES = 256 * 1024
+const val MAX_PLUGIN_ICON_DATA_URI_CHARS = 360 * 1024
+const val MAX_PLUGIN_ICON_DECODE_PX = 256
 
 private val PLUGIN_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+private val PRESET_ICON_NAME_REGEX = Regex("^[A-Za-z0-9_-]{1,32}$")
+private val PLUGIN_ICON_DATA_URI_REGEX = Regex(
+    """^data:image/(png|webp|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val PLUGIN_ICON_FILE_EXTENSIONS = setOf("png", "webp", "jpg", "jpeg")
 private val HTML_MANIFEST_REGEX = Regex(
     """<script\b[^>]*\bid\s*=\s*["']flowbench-manifest["'][^>]*>([\s\S]*?)</script>""",
     setOf(RegexOption.IGNORE_CASE),
@@ -232,11 +242,81 @@ data class I18nPackData(
     }
 }
 
+sealed interface PluginIconSpec {
+    data class Preset(val name: String) : PluginIconSpec
+    data class Emoji(val text: String) : PluginIconSpec
+    data class InlineImage(val bytes: ByteArray) : PluginIconSpec {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is InlineImage && bytes.contentEquals(other.bytes))
+
+        override fun hashCode(): Int = bytes.contentHashCode()
+    }
+    data class LocalFile(val relativePath: String) : PluginIconSpec
+}
+
+/**
+ * Safely parses a plugin manifest `icon` field into a preset icon name, short Emoji,
+ * offline Base64 raster data URI (PNG/WebP/JPEG), or validated plugin-relative image path.
+ * Remote URLs, SVG data URIs, oversized payloads, and traversal paths fall back to Preset("").
+ */
+fun parsePluginIconSpec(rawIcon: String, allowLocalFile: Boolean = true): PluginIconSpec {
+    val trimmed = rawIcon.trim()
+    if (trimmed.isEmpty()) return PluginIconSpec.Preset("")
+
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("data:")) {
+        if (trimmed.length > MAX_PLUGIN_ICON_DATA_URI_CHARS) return PluginIconSpec.Preset("")
+        val match = PLUGIN_ICON_DATA_URI_REGEX.matchEntire(trimmed) ?: return PluginIconSpec.Preset("")
+        val payload = match.groupValues[2]
+        val decoded = try {
+            Base64.getMimeDecoder().decode(payload)
+        } catch (_: Exception) {
+            return PluginIconSpec.Preset("")
+        }
+        if (decoded.isEmpty() || decoded.size > MAX_PLUGIN_ICON_BYTES) {
+            return PluginIconSpec.Preset("")
+        }
+        return PluginIconSpec.InlineImage(decoded)
+    }
+
+    // Never allow network or external URI schemes in offline sandbox plugins
+    if (lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower.startsWith("file:") ||
+        lower.startsWith("content:") ||
+        lower.startsWith("javascript:")
+    ) {
+        return PluginIconSpec.Preset("")
+    }
+
+    if (PRESET_ICON_NAME_REGEX.matches(trimmed)) {
+        return PluginIconSpec.Preset(lower)
+    }
+
+    val ext = trimmed.substringAfterLast('.', "").lowercase()
+    if (ext in PLUGIN_ICON_FILE_EXTENSIONS) {
+        if (!allowLocalFile) return PluginIconSpec.Preset("")
+        val safePath = normalizeSafeRelativePath(trimmed) ?: return PluginIconSpec.Preset("")
+        return PluginIconSpec.LocalFile(safePath)
+    }
+
+    val hasNonAscii = trimmed.any { it.code > 0x7F }
+    val hasForbiddenEmojiChar = trimmed.any {
+        it.isISOControl() || it.isWhitespace() || it == '/' || it == '\\' || it == ':' || it == '.'
+    }
+    if (hasNonAscii && !hasForbiddenEmojiChar && trimmed.length <= 12) {
+        return PluginIconSpec.Emoji(trimmed)
+    }
+
+    return PluginIconSpec.Preset("")
+}
+
 data class InstalledPlugin(
     val manifest: PluginManifest,
     val enabled: Boolean,
     val installDir: File,
     val entryFile: File?,
+    val iconFile: File? = null,
     val source: String = "local",
     val installedAtMs: Long = 0L,
     val i18nData: I18nPackData? = null,

@@ -225,7 +225,7 @@ class NotificationAndConnectionTest {
         val tempDir = Files.createTempDirectory("flowbench-i18n-notif-test").toFile()
         try {
             val mgr = PluginManager(tempDir)
-            for (fileName in listOf("zh_tw.json", "japanese.json", "russian.json")) {
+            for (fileName in listOf("zh_tw.json", "japanese.json", "russian.json", "korean.json")) {
                 val f = File(marketDir, fileName)
                 val installed = mgr.importFromBytes(fileName, f.readBytes(), source = "market")
                 assertTrue("$fileName should load cleanly", installed.isReady)
@@ -277,6 +277,27 @@ class NotificationAndConnectionTest {
             assertEquals(
                 "2 台のオンラインサーバーを選択中",
                 ja.l("已选择 2 台在线服务器", "2 online server(s) selected"),
+            )
+
+            // Korean
+            val ko = AppStrings(isZh = true, i18nPack = mgr.getPlugin("korean")!!.i18nData)
+            assertEquals("PC에 연결되지 않음", ko.pcNotConnectedShort())
+            assertEquals("알림", ko.l("通知提醒", "Notifications"))
+            assertEquals("실시간 상시 상태 알림", ko.l("实时状态常驻通知", "Live Status Notification"))
+            assertEquals("PC 테스트 완료", ko.l("电脑压测已完成", "PC stress test completed"))
+            val koLiveOff = buildLiveStatusNotificationContent("PC-1", ConnectionState.OFFLINE, null, null, ko)
+            assertEquals("PC-1 · PC에 연결되지 않음", koLiveOff.title)
+            val koLiveConn = buildLiveStatusNotificationContent("PC-1", ConnectionState.ONLINE, 10L, StatusResponse(ok = true), ko)
+            assertEquals("PC-1 · 연결됨 (10ms)", koLiveConn.title)
+            assertTrue("Expected Korean body, got: ${koLiveConn.body}", koLiveConn.body.contains("메모리") && koLiveConn.body.contains("대기 중"))
+            assertEquals("일괄 작업", ko.l("批量操作", "Batch"))
+            assertEquals(
+                "서버 'Node-2'은(는) 오프라인 상태이므로 명령을 보낼 수 없습니다",
+                ko.l("服务器「Node-2」未在线，无法发送指令", "Server “Node-2” is offline; cannot send command"),
+            )
+            assertEquals(
+                "2개 온라인 서버 선택됨",
+                ko.l("已选择 2 台在线服务器", "2 online server(s) selected"),
             )
             assertEquals(
                 "2 онлайн-серв. выбрано",

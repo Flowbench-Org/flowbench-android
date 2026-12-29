@@ -5,7 +5,7 @@ FlowBench Android supports user-made plugins with **zero Android SDK or compilat
 1. **Sandboxed WebView Page Plugins** (`.html` single file or `.zip` / `.fbplugin` multi-file package) — custom dashboards, tools, notes, alert boards, visualizers, and remote helpers with automatic **Material You** dark/light theming and a safe JavaScript SDK (`window.FlowBench`).
 2. **JSON Language Pack Plugins** (`.json`) — instant UI localization packs that take effect immediately without restarting the app.
 
-> Official starter examples live in [`marketplace/`](marketplace/): `hello_plugin.html` (minimal page + live telemetry), `quick_notes.html` (persistent notes & checklist), `telemetry_alerts.html` (live threshold alert board), `zh_tw.json` (Traditional Chinese), `japanese.json` (Japanese), and `russian.json` (Russian).
+> Official starter examples live in [`marketplace/`](marketplace/): `hello_plugin.html` (minimal page + live telemetry), `quick_notes.html` (persistent notes & checklist), `telemetry_alerts.html` (live threshold alert board), `zh_tw.json` (Traditional Chinese), `japanese.json` (Japanese), `russian.json` (Russian), and `korean.json` (Korean).
 
 ---
 
@@ -210,6 +210,17 @@ A language pack is a single `.json` file (or `.zip` with `manifest.json` + `stri
 - Marketplace downloads require valid HTTPS URLs and strict **SHA-256** verification before installation.
 - Tap the terminal icon (`>_`) in a plugin's top bar to inspect granted permissions and `console.log` / `console.error` output.
 
+### Custom Plugin Icons (`"icon"`)
+
+The manifest `"icon"` field supports four offline-safe formats (in both installed plugins and `plugins-index.json`):
+
+- **Built-in preset names**: `notes`, `speed`, `monitor`, `alerts`, `language`, `dashboard`, `tune`, `code`, `power`, `check`
+- **Emoji**: any short Emoji such as `"🚀"` or `"🇰🇷"`
+- **Inline Base64 data URI**: `data:image/png;base64,...`, `data:image/webp;base64,...`, or `data:image/jpeg;base64,...` (max 256 KB decoded; works in `.html`, `.json`, `.zip`, and `plugins-index.json`)
+- **Packaged local image** (`.zip` / `.fbplugin`): relative path inside the plugin package such as `"icon.png"` or `"assets/icon.webp"` (`.png` / `.webp` / `.jpg` / `.jpeg`, max 256 KB)
+
+> Remote image URLs (`http://` / `https://`) and SVG data URIs are intentionally rejected to preserve the offline sandbox; invalid or missing icons fall back to the default Material icon.
+
 ---
 
 # FlowBench 安卓版插件开发指南
@@ -219,7 +230,7 @@ FlowBench 安卓版现已支持用户自制插件，**无需安装 Android Studi
 1. **沙箱 WebView 页面插件**（单文件 `.html` 或多文件 `.zip` / `.fbplugin`）—— 用 HTML + CSS + JavaScript 编写自定义工具、备注、告警看板或数据可视化页面，自动适配 **Material You** 深浅色与动态取色，并通过受控 SDK（`window.FlowBench`）安全访问实时状态与私有存储。
 2. **JSON 语言包插件**（单文件 `.json`）—— 启用即刻生效，停用即刻恢复内置语言。
 
-> 官方示例插件位于 [`marketplace/`](marketplace/)：`hello_plugin.html`（单文件入门示例）、`quick_notes.html`（压测随手记与待办清单）、`telemetry_alerts.html`（CPU/内存实时告警看板）以及 `zh_tw.json` / `japanese.json` / `russian.json`（繁體中文、日语、俄语语言包）。
+> 官方示例插件位于 [`marketplace/`](marketplace/)：`hello_plugin.html`（单文件入门示例）、`quick_notes.html`（压测随手记与待办清单）、`telemetry_alerts.html`（CPU/内存实时告警看板）以及 `zh_tw.json` / `japanese.json` / `russian.json` / `korean.json`（繁體中文、日语、俄语、韩语语言包）。
 
 ---
 
@@ -256,5 +267,11 @@ FlowBench 安卓版现已支持用户自制插件，**无需安装 Android Studi
 
 ## 调试与上架插件市场
 
+- **自定义插件图标（`"icon"` 字段）**：
+  - 内置预设名：`notes` / `speed` / `monitor` / `alerts` / `language` / `dashboard` / `tune` / `code` / `power` / `check`
+  - Emoji：如 `"🚀"`、`"🇰🇷"`
+  - 内联 Base64 图片（单文件 `.html` / `.json` / 市场索引通用）：`data:image/png;base64,...` / `webp` / `jpeg`（解码后不超过 256 KB）
+  - 压缩包内本地图片（`.zip` / `.fbplugin`）：包内相对路径如 `"icon.png"`、`"assets/icon.webp"`（支持 `.png` / `.webp` / `.jpg` / `.jpeg`，不超过 256 KB）
+  - 出于离线沙箱安全，禁止外链 URL 与 SVG，非法或缺失时自动回退到默认图标。
 - **机上调试**：打开任意页面插件后，点击右上角终端图标（`>_`）即可查看该插件已获权限与 `console.log` / `console.error` 实时输出。
 - **上架市场**：将插件提交到本仓库 `marketplace/` 目录并在 `marketplace/plugins-index.json` 中登记准确的 `sha256` 校验值（客户端下载远程插件时会强制校验 SHA-256，校验不通过将拒绝安装）。
