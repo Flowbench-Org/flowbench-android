@@ -2,17 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-<br>
-
 <a href="https://flowbench.org/android">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./app/src/main/res/drawable-nodpi/flowbench_logo_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./app/src/main/res/drawable-nodpi/flowbench_logo.png">
-    <img src="./app/src/main/res/drawable-nodpi/flowbench_logo.png" alt="FlowBench Android Logo" width="120" height="120">
-  </picture>
+  <img src="./docs/flowbench-android-zh.webp" alt="FlowBench Android 双机展示，左侧为电脑端测试进度，右侧为资源实时监控" width="100%">
 </a>
-
-<h1>FlowBench Android</h1>
 
 <p><strong>FlowBench 桌面端安卓伴侣应用（局域网 / Tailscale 实时监控与远程控制）。</strong></p>
 

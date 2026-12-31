@@ -130,6 +130,7 @@ fun MonitorScreen(
                     connectionState = state.connectionState,
                     onRetryConnect = onRetryConnect,
                     onRepairQr = onRepairQr,
+                    isRetrying = state.retryingConnection,
                 )
             }
         }

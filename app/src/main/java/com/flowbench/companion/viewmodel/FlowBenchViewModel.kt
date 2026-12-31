@@ -152,6 +152,7 @@ data class AppUiState(
     val showSettings: Boolean = false,
     val connectionState: ConnectionState = ConnectionState.CONNECTING,
     val connectionError: String? = null,
+    val retryingConnection: Boolean = false,
     val latencyMs: Long? = null,
     val status: StatusResponse? = null,
     val monitor: MonitorResponse? = null,
@@ -232,6 +233,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var pollJob: Job? = null
+    private var manualRefreshJob: Job? = null
     private var monitorRefreshJob: Job? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
@@ -285,6 +287,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
         CompanionMonitorService.onTimedOut = null
         CompanionMonitorService.stop(getApplication())
         pollJob?.cancel()
+        manualRefreshJob?.cancel()
         super.onCleared()
     }
 
@@ -312,7 +315,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             themeMode = storage.getThemeMode(),
             themeColor = storage.getThemeColor(),
             dynamicColor = storage.isDynamicColorEnabled(),
-            appIcon = AppIconManager.getCurrentIcon(app, fallback = storage.getAppIcon()),
+            appIcon = AppIconManager.getPreferredIcon(app, savedStyle = storage.getAppIconOrNull()),
             language = storage.getLanguage(),
             chinaMirror = storage.isChinaMirrorEnabled(),
             pollIntervalMs = storage.getPollIntervalMs(),
@@ -480,11 +483,16 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setAppIcon(style: AppIconStyle) {
-        if (_uiState.value.appIcon == style) return
+        val app = getApplication<Application>()
         val s = currentStrings()
+        val previousSaved = storage.getAppIconOrNull()
+        val previousStyle = _uiState.value.appIcon
+        val isSystemDark = AppIconManager.isSystemDarkMode(app)
         try {
-            AppIconManager.applyIcon(getApplication(), style)
             storage.setAppIcon(style)
+            val componentChanged = AppIconManager.applyIcon(app, style, isSystemDark = isSystemDark)
+            val styleChanged = previousStyle != style
+            if (!styleChanged && !componentChanged) return
             _uiState.update { it.copy(appIcon = style) }
             val label = when (style) {
                 AppIconStyle.SYSTEM -> s.l("跟随系统", "System")
@@ -498,6 +506,11 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         } catch (_: Exception) {
+            if (previousSaved != null) {
+                storage.setAppIcon(previousSaved)
+            } else {
+                storage.clearAppIcon()
+            }
             _messages.tryEmit(
                 s.l("切换应用图标失败，请稍后重试", "Failed to switch app icon. Please try again.")
             )
@@ -954,6 +967,8 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun finishWizardAndEnter() {
+        manualRefreshJob?.cancel()
+        manualRefreshJob = null
         _uiState.update {
             it.copy(
                 showWizard = false,
@@ -963,6 +978,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 tabBackStack = emptyList(),
                 connectionState = ConnectionState.CONNECTING,
                 connectionError = null,
+                retryingConnection = false,
                 status = null,
                 monitor = null,
                 monitorSource = "",
@@ -980,6 +996,8 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
     fun switchComputer(computerId: String) {
         if (_uiState.value.computers.none { it.id == computerId }) return
         storage.setActiveComputerId(computerId)
+        manualRefreshJob?.cancel()
+        manualRefreshJob = null
         consecutiveFailures = 0
         notificationTracker.reset()
         lastLiveContent = null
@@ -988,6 +1006,7 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
                 activeComputerId = computerId,
                 connectionState = ConnectionState.CONNECTING,
                 connectionError = null,
+                retryingConnection = false,
                 status = null,
                 monitor = null,
                 monitorSource = "",
@@ -1025,6 +1044,9 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
             if (remaining.isEmpty()) {
                 pollJob?.cancel()
                 pollJob = null
+                manualRefreshJob?.cancel()
+                manualRefreshJob = null
+                _uiState.update { it.copy(retryingConnection = false) }
                 notificationTracker.reset()
                 lastLiveContent = null
                 CompanionMonitorService.stop(getApplication())
@@ -1059,8 +1081,20 @@ class FlowBenchViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshNow() {
         val pc = _uiState.value.activeComputer ?: return
-        viewModelScope.launch {
-            fetchTick(pc)
+        if (_uiState.value.retryingConnection) return
+        manualRefreshJob?.cancel()
+        manualRefreshJob = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            _uiState.update { it.copy(retryingConnection = true) }
+            try {
+                fetchTick(pc)
+                if (_uiState.value.connectionState == ConnectionState.OFFLINE) {
+                    val remaining = 600L - (System.currentTimeMillis() - startedAt)
+                    if (remaining > 0L) delay(remaining)
+                }
+            } finally {
+                _uiState.update { it.copy(retryingConnection = false) }
+            }
         }
     }
 

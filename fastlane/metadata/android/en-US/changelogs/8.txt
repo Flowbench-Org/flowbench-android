@@ -1,0 +1,2 @@
+- Added a circular progress loading indicator animation to the retry/refresh button on the "Not connected to PC" banner, matching the Plugin Marketplace refresh behavior and preventing duplicate retries
+- Improved "Follow System" app icon switching by explicitly toggling concrete light/dark launcher aliases based on system night mode and syncing on system configuration changes and app background transitions

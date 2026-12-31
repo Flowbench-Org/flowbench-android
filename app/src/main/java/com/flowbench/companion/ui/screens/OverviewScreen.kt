@@ -86,6 +86,7 @@ fun OverviewScreen(
                     connectionState = state.connectionState,
                     onRetryConnect = onRetryConnect,
                     onRepairQr = onRepairQr,
+                    isRetrying = state.retryingConnection,
                 )
             }
         }

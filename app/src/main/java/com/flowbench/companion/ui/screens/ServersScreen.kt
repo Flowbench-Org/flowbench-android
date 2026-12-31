@@ -128,6 +128,7 @@ fun ServersScreen(
                     connectionState = state.connectionState,
                     onRetryConnect = onRetryConnect,
                     onRepairQr = onRepairQr,
+                    isRetrying = state.retryingConnection,
                 )
             }
         }

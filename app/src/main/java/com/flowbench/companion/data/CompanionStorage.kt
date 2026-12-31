@@ -106,10 +106,19 @@ class CompanionStorage(context: Context) {
         prefs.edit().putString(KEY_LANGUAGE, lang.key).apply()
     }
 
+    fun getAppIconOrNull(): AppIconStyle? {
+        val raw = prefs.getString(KEY_APP_ICON, null) ?: return null
+        return AppIconStyle.fromKey(raw)
+    }
+
     fun getAppIcon(): AppIconStyle = AppIconStyle.fromKey(prefs.getString(KEY_APP_ICON, null))
 
     fun setAppIcon(style: AppIconStyle) {
-        prefs.edit().putString(KEY_APP_ICON, style.key).apply()
+        prefs.edit().putString(KEY_APP_ICON, style.key).commit()
+    }
+
+    fun clearAppIcon() {
+        prefs.edit().remove(KEY_APP_ICON).commit()
     }
 
     fun getPollIntervalMs(): Long = prefs.getLong(KEY_POLL_INTERVAL_MS, 1500L).coerceIn(1000L, 10000L)

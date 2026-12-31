@@ -2,17 +2,9 @@
 
 **English** · [简体中文](README_zh.md)
 
-<br>
-
 <a href="https://flowbench.org/android">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./app/src/main/res/drawable-nodpi/flowbench_logo_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./app/src/main/res/drawable-nodpi/flowbench_logo.png">
-    <img src="./app/src/main/res/drawable-nodpi/flowbench_logo.png" alt="FlowBench Android Logo" width="120" height="120">
-  </picture>
+  <img src="./docs/flowbench-android-en.webp" alt="FlowBench Android showing PC test progress and live resource monitoring on two phones" width="100%">
 </a>
-
-<h1>FlowBench Android</h1>
 
 <p><strong>Material 3 Companion App for FlowBench Desktop.</strong></p>
 
